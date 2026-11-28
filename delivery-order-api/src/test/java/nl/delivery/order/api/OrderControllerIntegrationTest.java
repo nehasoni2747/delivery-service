@@ -69,6 +69,8 @@ class OrderControllerIntegrationTest {
                 .andExpect(header().exists("Location"))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.price.amount").value(4.95))
+                .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.message").doesNotHaveJsonPath())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(first.getResponse().getContentAsString(), "$.orderId");
 
@@ -77,11 +79,15 @@ class OrderControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.orderId").value(orderId));
+                .andExpect(jsonPath("$.orderId").value(orderId))
+                .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.message").doesNotHaveJsonPath());
 
         mvc.perform(get("/api/v1/delivery-orders/{id}", orderId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.message").doesNotHaveJsonPath());
         verify(pricingClient, times(1)).evaluate(any());
         org.assertj.core.api.Assertions.assertThat(repository.count()).isEqualTo(1);
     }
@@ -127,7 +133,8 @@ class OrderControllerIntegrationTest {
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"))
-                .andExpect(jsonPath("$.price").doesNotExist())
+                .andExpect(jsonPath("$.rejectionCode").value("PRICING_UNAVAILABLE"))
+                .andExpect(jsonPath("$.price").doesNotHaveJsonPath())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.orderId");
         mvc.perform(get("/api/v1/delivery-orders/{id}", orderId))
@@ -202,6 +209,7 @@ class OrderControllerIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("REJECTED"))
                 .andExpect(jsonPath("$.rejectionCode").value("WEIGHT_LIMIT_EXCEEDED"))
-                .andExpect(jsonPath("$.price").doesNotExist());
+                .andExpect(jsonPath("$.message").value("The maximum supported parcel weight is 20000 grams."))
+                .andExpect(jsonPath("$.price").doesNotHaveJsonPath());
     }
 }
