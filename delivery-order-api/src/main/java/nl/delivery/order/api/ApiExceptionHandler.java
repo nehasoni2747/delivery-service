@@ -8,6 +8,7 @@ import nl.delivery.order.service.InvalidIdempotencyKeyException;
 import nl.delivery.order.service.OrderNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -56,6 +57,13 @@ public class ApiExceptionHandler {
     ResponseEntity<ProblemDetail> notFound(OrderNotFoundException exception) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem(HttpStatus.NOT_FOUND,
                 "Order not found", exception.getMessage()));
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    ResponseEntity<ProblemDetail> databaseError(DataAccessException exception) {
+        log.atError().addKeyValue("event", "database_error").log("Database operation failed");
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(problem(
+                HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", "An unexpected error occurred."));
     }
 
     @ExceptionHandler(Exception.class)

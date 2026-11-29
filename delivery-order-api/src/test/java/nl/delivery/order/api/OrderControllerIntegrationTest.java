@@ -1,5 +1,6 @@
 package nl.delivery.order.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -44,6 +45,17 @@ class OrderControllerIntegrationTest {
     @BeforeEach
     void clearOrders() {
         repository.deleteAll();
+    }
+
+    @Test
+    void acceptsUuidCorrelationIdsAndReplacesOtherValues() throws Exception {
+        String id = "7cb82db3-fe9a-49e1-a0f9-fdeae2455869";
+        mvc.perform(get("/actuator/health").header("X-Correlation-Id", id))
+                .andExpect(header().string("X-Correlation-Id", id));
+        String replaced = mvc.perform(get("/actuator/health").header("X-Correlation-Id", "private-value"))
+                .andReturn().getResponse().getHeader("X-Correlation-Id");
+        assertThat(replaced).isNotEqualTo("private-value");
+        assertThat(UUID.fromString(replaced).version()).isEqualTo(4);
     }
 
     @Test

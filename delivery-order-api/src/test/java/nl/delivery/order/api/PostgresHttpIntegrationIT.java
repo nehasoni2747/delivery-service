@@ -1,6 +1,8 @@
 package nl.delivery.order.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -16,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import nl.delivery.order.domain.DeliveryType;
 import nl.delivery.order.persistence.DeliveryOrder;
 import nl.delivery.order.persistence.DeliveryOrderRepository;
@@ -24,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -51,6 +55,7 @@ class PostgresHttpIntegrationIT {
     private static final AtomicInteger PRICING_STATUS = new AtomicInteger(200);
     private static final AtomicInteger PRICING_DELAY_MS = new AtomicInteger();
     private static final AtomicBoolean PRICING_REJECTS = new AtomicBoolean();
+    private static final AtomicReference<String> PRICING_BASE = new AtomicReference<>("6.95");
     private static final java.util.concurrent.ExecutorService PRICING_THREADS = Executors.newCachedThreadPool();
     private static final HttpServer PRICING = startPricingStub();
 
@@ -62,7 +67,7 @@ class PostgresHttpIntegrationIT {
             """;
 
     @Autowired TestRestTemplate http;
-    @Autowired DeliveryOrderRepository repository;
+    @SpyBean DeliveryOrderRepository repository;
     @Autowired PlatformTransactionManager transactions;
     @Autowired JdbcTemplate jdbc;
     @LocalServerPort int port;
@@ -83,6 +88,7 @@ class PostgresHttpIntegrationIT {
         PRICING_STATUS.set(200);
         PRICING_DELAY_MS.set(0);
         PRICING_REJECTS.set(false);
+        PRICING_BASE.set("6.95");
     }
 
     @AfterAll
@@ -109,15 +115,51 @@ class PostgresHttpIntegrationIT {
         assertThat(replay.getBody().orderId()).isEqualTo(first.getBody().orderId());
         assertThat(PRICING_CALLS.get()).isEqualTo(1);
 
+        PRICING_BASE.set("16.95");
+        var newOrder = create("new-price", ORDER);
+        assertThat(newOrder.getBody()).isNotNull();
+        assertThat(newOrder.getBody().price().amount()).isEqualByComparingTo("18.95");
         var fetched = http.getForEntity(url() + "/" + first.getBody().orderId(), OrderResponse.class);
         assertThat(fetched.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(fetched.getBody()).isNotNull();
         assertThat(fetched.getBody().price().amount()).isEqualByComparingTo("8.95");
-        assertThat(repository.count()).isEqualTo(1);
+        assertThat(repository.count()).isEqualTo(2);
 
         var conflict = create("http-order", ORDER.replace("2750", "2751"));
         assertThat(conflict.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(PRICING_CALLS.get()).isEqualTo(1);
+        assertThat(PRICING_CALLS.get()).isEqualTo(2);
+    }
+
+    @Test
+    void concurrentHttpRequestsRecoverFromARealUniqueConstraintRace() throws Exception {
+        var barrier = new CyclicBarrier(2);
+        var lookups = new AtomicInteger();
+        doAnswer(invocation -> {
+            var ids = jdbc.query("select id from delivery_orders where idempotency_key = ?",
+                    (row, index) -> row.getObject("id", UUID.class), "concurrent-http");
+            var result = ids.isEmpty() ? java.util.Optional.<DeliveryOrder>empty()
+                    : repository.findById(ids.getFirst());
+            if (lookups.incrementAndGet() <= 2) await(barrier);
+            return result;
+        }).when(repository).findByIdempotencyKey(eq("concurrent-http"));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var one = executor.submit(() -> create("concurrent-http", ORDER));
+            var two = executor.submit(() -> create("concurrent-http", ORDER));
+            var first = one.get(15, TimeUnit.SECONDS);
+            var second = two.get(15, TimeUnit.SECONDS);
+            assertThat(java.util.List.of(first.getStatusCode(), second.getStatusCode()))
+                    .containsExactlyInAnyOrder(HttpStatus.CREATED, HttpStatus.OK);
+            assertThat(first.getBody()).isNotNull();
+            assertThat(second.getBody()).isNotNull();
+            assertThat(first.getBody().orderId()).isEqualTo(second.getBody().orderId());
+            assertThat(repository.count()).isEqualTo(1);
+            assertThat(PRICING_CALLS.get()).isEqualTo(1);
+            var conflict = create("concurrent-http", ORDER.replace("2750", "2751"));
+            assertThat(conflict.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -238,12 +280,13 @@ class PostgresHttpIntegrationIT {
                              "priceComponents":[],"evaluatedAt":"2026-11-25T10:00:00Z"}
                             """.formatted(id) : """
                             {"requestId":"%s","eligible":true,
-                             "price":{"amount":8.95,"currency":"EUR"},
-                             "priceComponents":[{"type":"BASE_PRICE","amount":6.95},
+                             "price":{"amount":%s,"currency":"EUR"},
+                             "priceComponents":[{"type":"BASE_PRICE","amount":%s},
                                {"type":"WEIGHT_SURCHARGE","amount":1.00},
                                {"type":"URBAN_AREA_SURCHARGE","amount":1.00}],
                              "evaluatedAt":"2026-11-25T10:00:00Z"}
-                            """.formatted(id);
+                            """.formatted(id, new java.math.BigDecimal(PRICING_BASE.get())
+                                    .add(new java.math.BigDecimal("2.00")), PRICING_BASE.get());
                     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(status, bytes.length);

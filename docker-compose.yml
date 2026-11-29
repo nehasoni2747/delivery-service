@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: delivery
       POSTGRES_USER: delivery
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-delivery-local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}
     ports:
       - "5432:5432"
     volumes:
@@ -34,7 +34,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/delivery
       SPRING_DATASOURCE_USERNAME: delivery
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-delivery-local}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}
       PRICING_BASE_URL: http://pricing-eligibility-api:8081
     depends_on:
       postgres:

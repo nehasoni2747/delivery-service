@@ -50,6 +50,18 @@ class PricingPolicyTest {
         assertThat(result.price().amount().toPlainString()).isEqualTo("12.95");
     }
 
+    @Test
+    void appliesUrbanSurchargeAtBothBoundariesAndOnlyOnce() {
+        assertThat(policy.evaluate(request("1000AA", "5611EM", 500, DeliveryType.STANDARD))
+                .price().amount()).isEqualByComparingTo("5.95");
+        assertThat(policy.evaluate(request("5611EM", "1099 ZZ", 500, DeliveryType.STANDARD))
+                .price().amount()).isEqualByComparingTo("5.95");
+        assertThat(policy.evaluate(request("1000AA", "1099ZZ", 500, DeliveryType.STANDARD))
+                .price().amount()).isEqualByComparingTo("5.95");
+        assertThat(policy.evaluate(request("1100AA", "5611EM", 500, DeliveryType.STANDARD))
+                .price().amount()).isEqualByComparingTo("4.95");
+    }
+
     private static EvaluationRequest request(String origin, String destination, int weight, DeliveryType type) {
         return new EvaluationRequest(UUID.randomUUID(), origin, destination, weight, type);
     }

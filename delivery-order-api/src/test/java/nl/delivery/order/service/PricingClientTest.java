@@ -75,6 +75,16 @@ class PricingClientTest {
                 """
                 {"requestId":"%s","eligible":true,"price":{"amount":4.95,"currency":"EUR"},
                  "priceComponents":[{"amount":4.95}],"evaluatedAt":"2026-11-25T10:00:00Z"}
+                """,
+                """
+                {"requestId":"%s","eligible":true,"price":{"amount":4.951,"currency":"EUR"},
+                 "priceComponents":[{"type":"BASE_PRICE","amount":4.951}],
+                 "evaluatedAt":"2026-11-25T10:00:00Z"}
+                """,
+                """
+                {"requestId":"%s","eligible":true,"price":{"amount":4.95,"currency":"EUR"},
+                 "priceComponents":[{"type":"BASE_PRICE","amount":4.94}],
+                 "evaluatedAt":"2026-11-25T10:00:00Z"}
                 """
         };
         for (String body : invalidBodies) {

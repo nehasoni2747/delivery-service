@@ -7,7 +7,7 @@ spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/delivery}
     username: ${SPRING_DATASOURCE_USERNAME:delivery}
-    password: ${SPRING_DATASOURCE_PASSWORD:delivery-local}
+    password: ${SPRING_DATASOURCE_PASSWORD}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:20}
       connection-timeout: 2000
@@ -41,6 +41,8 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 logging:
+  level:
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF
   structured:
     format:
       console: logstash

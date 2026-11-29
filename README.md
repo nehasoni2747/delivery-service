@@ -7,13 +7,16 @@ Two independently deployable Spring Boot services for evaluating and creating de
 - Java 21 and Maven 3.9+
 - Docker with Compose (for the PostgreSQL-backed local setup)
 
-From the repository root, start the services and PostgreSQL:
+From the repository root, set a local database password and start the services and PostgreSQL:
 
 ```sh
+export POSTGRES_PASSWORD='choose-a-local-password'
 docker compose up --build
 ```
 
-The order API listens on `http://localhost:8080`; pricing listens on `http://localhost:8081`. Health checks are available at `/actuator/health`, API docs at `/swagger-ui.html`, and the OpenAPI contracts are in `docs/openapi/`. PostgreSQL is exposed on port `5432` for local development. Set `POSTGRES_PASSWORD` to override the development-only Compose default before deployment.
+Set your own password rather than using the example text. On Windows PowerShell, use `$env:POSTGRES_PASSWORD = 'your-local-password'`. Alternatively, add `POSTGRES_PASSWORD=your-local-password` to a local `.env` file; it is ignored by Git. Never commit real passwords. For an existing Compose database volume, the password must match the one used when that database was initialized; changing the environment variable alone does not change the stored PostgreSQL password.
+
+The order API listens on `http://localhost:8080`; pricing listens on `http://localhost:8081`. Health checks are available at `/actuator/health`, API docs at `/swagger-ui.html`, and the OpenAPI contracts are in `docs/openapi/`. PostgreSQL is exposed on port `5432` for local development.
 
 Build and run each service independently:
 
@@ -25,12 +28,13 @@ mvn -f delivery-order-api/pom.xml test
 For the PostgreSQL integration tests, start Docker and run:
 
 ```sh
+mvn -f pricing-eligibility-api/pom.xml package -DskipTests
 mvn -f delivery-order-api/pom.xml verify -Ppostgres-integration
 ```
 
-This profile uses Testcontainers to run an isolated PostgreSQL instance. It tests the Flyway migration and a competing-insert race against PostgreSQL, as well as real HTTP between the order API and a local pricing stub, including failures and a timeout. It requires a working Docker daemon and does not silently skip when Docker is unavailable. The regular tests use H2 and mock HTTP.
+This profile uses Testcontainers to run an isolated PostgreSQL instance. It tests the Flyway migration, concurrent HTTP requests against PostgreSQL, stored historical prices, real HTTP to the built pricing API, and failures and a timeout using a separate pricing stub. The first command builds the pricing executable used by the end-to-end test; rerun it after pricing changes. The profile requires a working Docker daemon and does not silently skip when Docker is unavailable. The regular tests use H2 and mock HTTP.
 
-The order API expects PostgreSQL in its default runtime configuration. For a local database, start only `postgres` with Compose, or override `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD`. Flyway owns schema creation. The pricing API has no database.
+The order API expects PostgreSQL in its default runtime configuration. For a local database, start only `postgres` with Compose and set `SPRING_DATASOURCE_PASSWORD` to the same password in the order API's environment. Override `SPRING_DATASOURCE_URL` and `SPRING_DATASOURCE_USERNAME` if needed. Flyway owns schema creation. The pricing API has no database.
 
 Example request (synthetic data only):
 
@@ -38,7 +42,7 @@ Example request (synthetic data only):
 curl -i http://localhost:8080/api/v1/delivery-orders \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: 8fc11c85-630d-4044-a620-cc862b8e19d5' \
-  -H 'X-Correlation-Id: demo-001' \
+  -H 'X-Correlation-Id: 7cb82db3-fe9a-49e1-a0f9-fdeae2455869' \
   -d '{
     "customerReference":"DEMO-ORDER-001",
     "sender":{"name":"Sender Example","postalCode":"1012 AB","countryCode":"NL"},
@@ -69,7 +73,7 @@ Import `delivery-order-api/postman/delivery-order-api.postman_collection.json` a
 
 ## Privacy and GDPR
 
-Collect only the sender/recipient names, postal codes, and country needed to arrange delivery, and use customer references only for order association. Use the data solely to fulfill and support delivery. Define a documented retention schedule with legal counsel and delete or anonymize personal fields when the delivery and statutory retention purposes expire; preserve only records that must be retained for tax, accounting, or legal claims, with restricted access. Support data-subject access and erasure requests subject to those lawful retention duties. Keep audit events focused on order IDs, event type, and timestamps rather than copies of personal data. Structured logs contain correlation and event identifiers, not request bodies, names, postal addresses, or sensitive headers.
+Collect only the sender/recipient names, postal codes, and country needed to arrange delivery, and use customer references only for order association. Use the data solely to fulfill and support delivery. Define a documented retention schedule with legal counsel and delete or anonymize personal fields when the delivery and statutory retention purposes expire; preserve only records that must be retained for tax, accounting, or legal claims, with restricted access. Support data-subject access and erasure requests subject to those lawful retention duties. Keep audit events focused on order IDs, event type, and timestamps rather than copies of personal data. Application logs contain correlation and event identifiers, not request bodies, names, postal addresses, or idempotency keys. Only UUIDv4 correlation IDs are accepted; others are replaced. Hibernate's SQL exception logger is disabled because database errors can contain submitted values; the application logs a generic database error event. This does not sanitize database-server, proxy, access, or custom debug logs: configure and audit those separately, restrict log access, and use only randomly generated non-personal correlation IDs.
 
 ## Performance and incomplete production work
 

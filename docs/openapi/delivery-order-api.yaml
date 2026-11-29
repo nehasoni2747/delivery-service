@@ -17,7 +17,8 @@ paths:
         - in: header
           name: X-Correlation-Id
           required: false
-          schema: { type: string, maxLength: 100 }
+          description: A randomly generated UUIDv4; invalid values are replaced by the service.
+          schema: { type: string, format: uuid }
       requestBody:
         required: true
         content:
