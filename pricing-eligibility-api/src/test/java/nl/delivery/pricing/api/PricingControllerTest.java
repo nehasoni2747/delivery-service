@@ -43,4 +43,20 @@ class PricingControllerTest {
                 .andExpect(jsonPath("$.title").value("Request validation failed"))
                 .andExpect(jsonPath("$.errors.originPostalCode").exists());
     }
+
+    @Test
+    void rejectsNumericAndUnsupportedDeliveryTypes() throws Exception {
+        String body = """
+                {"requestId":"7cb82db3-fe9a-49e1-a0f9-fdeae2455869",
+                 "originPostalCode":"1012AB","destinationPostalCode":"5611EM",
+                 "weightInGrams":100,"deliveryType":%s}
+                """;
+        for (String type : java.util.List.of("0", "\"0\"", "\"EXPRESS\"")) {
+            mvc.perform(post("/api/v1/pricing/evaluations")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body.formatted(type)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.title").value("Invalid request"));
+        }
+    }
 }

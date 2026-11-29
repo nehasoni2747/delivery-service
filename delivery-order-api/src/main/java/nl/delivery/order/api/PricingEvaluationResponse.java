@@ -1,5 +1,6 @@
 package nl.delivery.order.api;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -7,7 +8,7 @@ import java.util.UUID;
 
 public record PricingEvaluationResponse(
         UUID requestId,
-        boolean eligible,
+        @JsonDeserialize(using = StrictBooleanDeserializer.class) Boolean eligible,
         Price price,
         List<PriceComponent> priceComponents,
         String rejectionCode,

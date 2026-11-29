@@ -119,6 +119,25 @@ class OrderControllerIntegrationTest {
     }
 
     @Test
+    void rejectsNumericAndUnsupportedDeliveryTypes() throws Exception {
+        String body = """
+                {"customerReference":"DEMO-ORDER-INVALID",
+                 "sender":{"name":"Sender Example","postalCode":"1012AB","countryCode":"NL"},
+                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
+                 "parcel":{"weightInGrams":500},"deliveryType":%s}
+                """;
+        for (String type : List.of("0", "\"0\"", "\"EXPRESS\"")) {
+            mvc.perform(post("/api/v1/delivery-orders")
+                            .header("Idempotency-Key", "order-key-invalid-type")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body.formatted(type)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.title").value("Invalid request"));
+        }
+        org.assertj.core.api.Assertions.assertThat(repository.count()).isZero();
+    }
+
+    @Test
     void recordsPricingFailureWithoutConfirmingOrder() throws Exception {
         when(pricingClient.evaluate(any())).thenThrow(
                 new org.springframework.web.client.ResourceAccessException("timeout"));
@@ -134,6 +153,29 @@ class OrderControllerIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"))
                 .andExpect(jsonPath("$.rejectionCode").value("PRICING_UNAVAILABLE"))
+                .andExpect(jsonPath("$.price").doesNotHaveJsonPath())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.orderId");
+        mvc.perform(get("/api/v1/delivery-orders/{id}", orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"));
+    }
+
+    @Test
+    void recordsInvalidPricingResponseAsUnavailable() throws Exception {
+        when(pricingClient.evaluate(any())).thenThrow(
+                new nl.delivery.order.service.InvalidPricingResponseException());
+        var result = mvc.perform(post("/api/v1/delivery-orders")
+                        .header("Idempotency-Key", "order-key-invalid-pricing")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"customerReference":"DEMO-ORDER-INVALID-PRICING",
+                                 "sender":{"name":"Sender Example","postalCode":"1012AB","countryCode":"NL"},
+                                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
+                                 "parcel":{"weightInGrams":500},"deliveryType":"STANDARD"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"))
                 .andExpect(jsonPath("$.price").doesNotHaveJsonPath())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.orderId");

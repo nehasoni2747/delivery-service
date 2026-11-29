@@ -3,6 +3,8 @@ spring:
     name: pricing-eligibility-api
   jackson:
     default-property-inclusion: non_null
+    deserialization:
+      fail-on-numbers-for-enums: true
 server:
   port: ${SERVER_PORT:8081}
   shutdown: graceful

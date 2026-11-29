@@ -12,6 +12,7 @@ import org.springframework.web.client.RestClient;
 
 @Component
 public class PricingClient {
+    private static final BigDecimal MAX_STORED_PRICE = new BigDecimal("99999999.99");
     private final RestClient restClient;
 
     public PricingClient(RestClient pricingRestClient) {
@@ -32,40 +33,66 @@ public class PricingClient {
         }
         var response = call.body(evaluationRequest).retrieve().body(PricingEvaluationResponse.class);
         validate(response, requestId);
-        return response;
+        if (response.eligible()) {
+            return response;
+        }
+        String code = response.rejectionCode();
+        return switch (code) {
+            case "WEIGHT_LIMIT_EXCEEDED" -> safeRejection(response, code,
+                    "The maximum supported parcel weight is 20000 grams.");
+            case "SAME_DAY_ROUTE_UNAVAILABLE" -> safeRejection(response, code,
+                    "Same-day delivery requires origin and destination in the same postal-code area.");
+            default -> safeRejection(response, "DELIVERY_NOT_ELIGIBLE",
+                    "The requested delivery is not eligible.");
+        };
     }
 
     private static void validate(PricingEvaluationResponse response, UUID requestId) {
-        if (response == null || !requestId.equals(response.requestId()) || response.evaluatedAt() == null) {
+        if (response == null || !requestId.equals(response.requestId()) || response.evaluatedAt() == null
+                || response.eligible() == null) {
             throw new InvalidPricingResponseException();
         }
         if (!response.eligible()) {
             if (isBlank(response.rejectionCode()) || isBlank(response.message())
-                    || response.price() != null || response.priceComponents() == null) {
+                    || !response.rejectionCode().matches("[A-Z][A-Z0-9_]{0,63}")
+                    || response.message().length() > 500
+                    || response.price() != null || response.priceComponents() == null
+                    || !response.priceComponents().isEmpty()) {
                 throw new InvalidPricingResponseException();
             }
             return;
         }
         if (response.price() == null || !"EUR".equals(response.price().currency())
                 || response.price().amount() == null || response.priceComponents() == null
-                || response.priceComponents().isEmpty()) {
+                || response.priceComponents().isEmpty() || response.rejectionCode() != null
+                || response.message() != null) {
             throw new InvalidPricingResponseException();
         }
         try {
             BigDecimal amount = response.price().amount().setScale(2, RoundingMode.UNNECESSARY);
             if (response.priceComponents().stream().anyMatch(component ->
-                    component == null || component.amount() == null || component.amount().signum() < 0)) {
+                    component == null || isBlank(component.type()) || component.amount() == null
+                            || component.amount().signum() < 0
+                            || component.amount().setScale(2, RoundingMode.UNNECESSARY)
+                                    .compareTo(MAX_STORED_PRICE) > 0)) {
                 throw new InvalidPricingResponseException();
             }
             BigDecimal componentTotal = response.priceComponents().stream()
                     .map(PricingEvaluationResponse.PriceComponent::amount)
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (amount.signum() < 0 || amount.compareTo(componentTotal) != 0) {
+            if (amount.signum() < 0 || amount.compareTo(MAX_STORED_PRICE) > 0
+                    || amount.compareTo(componentTotal) != 0) {
                 throw new InvalidPricingResponseException();
             }
         } catch (ArithmeticException exception) {
             throw new InvalidPricingResponseException();
         }
+    }
+
+    private static PricingEvaluationResponse safeRejection(
+            PricingEvaluationResponse response, String code, String message) {
+        return new PricingEvaluationResponse(response.requestId(), false, null, response.priceComponents(),
+                code, message, response.evaluatedAt());
     }
 
     private static String normalize(String postalCode) {

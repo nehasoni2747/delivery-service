@@ -1,6 +1,9 @@
 spring:
   application:
     name: delivery-order-api
+  jackson:
+    deserialization:
+      fail-on-numbers-for-enums: true
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/delivery}
     username: ${SPRING_DATASOURCE_USERNAME:delivery}
