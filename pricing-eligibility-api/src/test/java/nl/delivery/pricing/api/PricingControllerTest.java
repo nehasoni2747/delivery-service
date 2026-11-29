@@ -55,7 +55,8 @@ class PricingControllerTest {
                                 """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.title").value("Request validation failed"))
-                .andExpect(jsonPath("$.errors.originPostalCode").exists());
+                .andExpect(jsonPath("$.errors.originPostalCode")
+                        .value("must be a valid Dutch postal code, for example 1234 AB"));
     }
 
     @Test

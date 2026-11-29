@@ -17,7 +17,10 @@ public record CreateOrderRequest(
 
     public record Party(
             @NotBlank @Size(max = 120) String name,
-            @NotBlank @Size(max = 10) @Pattern(regexp = "\\d{4}\\s?[A-Za-z]{2}") String postalCode,
+            @NotBlank @Size(max = 10)
+            @Pattern(regexp = "\\d{4}\\s?[A-Za-z]{2}",
+                    message = "must be a valid Dutch postal code, for example 1234 AB")
+            String postalCode,
             @NotBlank @Pattern(regexp = "NL") String countryCode) {}
 
     public record Parcel(@NotNull @Positive Integer weightInGrams) {}

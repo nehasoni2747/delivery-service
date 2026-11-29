@@ -150,6 +150,22 @@ class OrderControllerIntegrationTest {
     }
 
     @Test
+    void reportsInvalidPostalCodeWithReadableValidationMessage() throws Exception {
+        mvc.perform(post("/api/v1/delivery-orders")
+                        .header("Idempotency-Key", "order-key-bad-postcode")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"customerReference":"DEMO-ORDER-INVALID-POSTCODE",
+                                 "sender":{"name":"Sender Example","postalCode":"AB","countryCode":"NL"},
+                                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
+                                 "parcel":{"weightInGrams":2750},"deliveryType":"NEXT_DAY"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors['sender.postalCode']")
+                        .value("must be a valid Dutch postal code, for example 1234 AB"));
+    }
+
+    @Test
     void recordsPricingFailureWithoutConfirmingOrder() throws Exception {
         when(pricingClient.evaluate(any())).thenThrow(
                 new org.springframework.web.client.ResourceAccessException("timeout"));
