@@ -22,6 +22,14 @@ mvn -f pricing-eligibility-api/pom.xml test
 mvn -f delivery-order-api/pom.xml test
 ```
 
+For the PostgreSQL integration tests, start Docker and run:
+
+```sh
+mvn -f delivery-order-api/pom.xml verify -Ppostgres-integration
+```
+
+This profile uses Testcontainers to run an isolated PostgreSQL instance. It tests the Flyway migration and a competing-insert race against PostgreSQL, as well as real HTTP between the order API and a local pricing stub, including failures and a timeout. It requires a working Docker daemon and does not silently skip when Docker is unavailable. The regular tests use H2 and mock HTTP.
+
 The order API expects PostgreSQL in its default runtime configuration. For a local database, start only `postgres` with Compose, or override `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD`. Flyway owns schema creation. The pricing API has no database.
 
 Example request (synthetic data only):
