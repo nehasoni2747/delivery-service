@@ -25,6 +25,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import nl.delivery.order.persistence.DeliveryOrderRepository;
 import nl.delivery.order.service.PricingClient;
@@ -40,10 +41,12 @@ import nl.delivery.order.service.PricingClient;
 class OrderControllerIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired DeliveryOrderRepository repository;
+    @Autowired JdbcTemplate jdbc;
     @MockBean PricingClient pricingClient;
 
     @BeforeEach
     void clearOrders() {
+        jdbc.update("DELETE FROM idempotency_records");
         repository.deleteAll();
     }
 
@@ -187,33 +190,37 @@ class OrderControllerIntegrationTest {
 
     @Test
     void recordsPricingFailureWithoutConfirmingOrder() throws Exception {
-        when(pricingClient.evaluate(any())).thenThrow(
-                new org.springframework.web.client.ResourceAccessException("timeout"));
-        var result = mvc.perform(post("/api/v1/delivery-orders")
+        when(pricingClient.evaluate(any()))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(new PricingEvaluationResponse(UUID.randomUUID(), true,
+                        new PricingEvaluationResponse.Price(new BigDecimal("4.95"), "EUR"),
+                        List.of(new PricingEvaluationResponse.PriceComponent("BASE_PRICE", new BigDecimal("4.95"))),
+                        null, null, OffsetDateTime.now()));
+        String body = """
+                {"customerReference":"DEMO-ORDER-003",
+                 "sender":{"name":"Sender Example","postalCode":"1012AB","countryCode":"NL"},
+                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
+                 "parcel":{"weightInGrams":500},"deliveryType":"STANDARD"}
+                """;
+        mvc.perform(post("/api/v1/delivery-orders")
                         .header("Idempotency-Key", "order-key-3")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"customerReference":"DEMO-ORDER-003",
-                                 "sender":{"name":"Sender Example","postalCode":"1012AB","countryCode":"NL"},
-                                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
-                                 "parcel":{"weightInGrams":500},"deliveryType":"STANDARD"}
-                                """))
+                        .content(body))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("PRICING_UNAVAILABLE"));
+        assertThat(repository.count()).isZero();
+        mvc.perform(post("/api/v1/delivery-orders").header("Idempotency-Key", "order-key-3")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"))
-                .andExpect(jsonPath("$.rejectionCode").value("PRICING_UNAVAILABLE"))
-                .andExpect(jsonPath("$.price").doesNotHaveJsonPath())
-                .andReturn();
-        String orderId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.orderId");
-        mvc.perform(get("/api/v1/delivery-orders/{id}", orderId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"));
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+        assertThat(repository.count()).isEqualTo(1);
     }
 
     @Test
     void recordsInvalidPricingResponseAsUnavailable() throws Exception {
         when(pricingClient.evaluate(any())).thenThrow(
                 new nl.delivery.order.service.InvalidPricingResponseException());
-        var result = mvc.perform(post("/api/v1/delivery-orders")
+        mvc.perform(post("/api/v1/delivery-orders")
                         .header("Idempotency-Key", "order-key-invalid-pricing")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -222,14 +229,9 @@ class OrderControllerIntegrationTest {
                                  "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
                                  "parcel":{"weightInGrams":500},"deliveryType":"STANDARD"}
                                 """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"))
-                .andExpect(jsonPath("$.price").doesNotHaveJsonPath())
-                .andReturn();
-        String orderId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.orderId");
-        mvc.perform(get("/api/v1/delivery-orders/{id}", orderId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PRICING_UNAVAILABLE"));
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("PRICING_UNAVAILABLE"));
+        assertThat(repository.count()).isZero();
     }
 
     @Test
@@ -260,19 +262,14 @@ class OrderControllerIntegrationTest {
                     .andReturn());
             org.assertj.core.api.Assertions.assertThat(pricingStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
-            var second = mvc.perform(post("/api/v1/delivery-orders")
+            mvc.perform(post("/api/v1/delivery-orders")
                             .header("Idempotency-Key", "order-key-concurrent")
                             .contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("PRICING_PENDING"))
-                    .andReturn();
+                    .andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
             finishPricing.countDown();
             var firstResult = first.get(5, TimeUnit.SECONDS);
-            String firstId = com.jayway.jsonpath.JsonPath.read(firstResult.getResponse().getContentAsString(), "$.orderId");
-            String secondId = com.jayway.jsonpath.JsonPath.read(second.getResponse().getContentAsString(), "$.orderId");
-
             org.assertj.core.api.Assertions.assertThat(firstResult.getResponse().getStatus()).isEqualTo(201);
-            org.assertj.core.api.Assertions.assertThat(firstId).isEqualTo(secondId);
             verify(pricingClient, times(1)).evaluate(any());
             org.assertj.core.api.Assertions.assertThat(repository.count()).isEqualTo(1);
         } finally {
@@ -282,24 +279,24 @@ class OrderControllerIntegrationTest {
     }
 
     @Test
-    void persistsEligibilityRejectionAsRejectedOrder() throws Exception {
+    void recordsAndReplaysEligibilityRejectionWithoutCreatingOrder() throws Exception {
         when(pricingClient.evaluate(any())).thenReturn(new PricingEvaluationResponse(UUID.randomUUID(), false,
                 null, List.of(), "WEIGHT_LIMIT_EXCEEDED",
                 "The maximum supported parcel weight is 20000 grams.", OffsetDateTime.now()));
 
-        mvc.perform(post("/api/v1/delivery-orders")
+        String body = """
+                {"customerReference":"DEMO-ORDER-REJECTED",
+                 "sender":{"name":"Sender Example","postalCode":"1012AB","countryCode":"NL"},
+                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
+                 "parcel":{"weightInGrams":20001},"deliveryType":"STANDARD"}
+                """;
+        for (int i = 0; i < 2; i++) mvc.perform(post("/api/v1/delivery-orders")
                         .header("Idempotency-Key", "order-key-rejected")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"customerReference":"DEMO-ORDER-REJECTED",
-                                 "sender":{"name":"Sender Example","postalCode":"1012AB","countryCode":"NL"},
-                                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
-                                 "parcel":{"weightInGrams":20001},"deliveryType":"STANDARD"}
-                                """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("REJECTED"))
-                .andExpect(jsonPath("$.rejectionCode").value("WEIGHT_LIMIT_EXCEEDED"))
-                .andExpect(jsonPath("$.message").value("The maximum supported parcel weight is 20000 grams."))
-                .andExpect(jsonPath("$.price").doesNotHaveJsonPath());
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("WEIGHT_LIMIT_EXCEEDED"));
+        assertThat(repository.count()).isZero();
+        verify(pricingClient, times(1)).evaluate(any());
     }
 }

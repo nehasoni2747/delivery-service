@@ -7,10 +7,8 @@ import nl.delivery.order.api.CreateOrderRequest;
 import nl.delivery.order.api.OrderResponse;
 import nl.delivery.order.persistence.DeliveryOrder;
 import nl.delivery.order.persistence.DeliveryOrderRepository;
-import nl.delivery.order.persistence.OrderStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 
@@ -33,73 +31,66 @@ public class OrderApplicationService {
         this.pricingClient = pricingClient;
     }
 
-    public CreationResult create(String idempotencyKey, CreateOrderRequest request) {
-        if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 100) {
-            throw new InvalidIdempotencyKeyException();
-        }
-        String contentFingerprint = fingerprint.of(request);
-        OrderClaimService.Claim claim;
-        try {
-            claim = claimService.claim(idempotencyKey, contentFingerprint, request);
-        } catch (DataIntegrityViolationException race) {
-            DeliveryOrder existing = repository.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> race);
-            ensureSamePayload(existing, contentFingerprint);
-            log.atInfo().addKeyValue("event", "idempotent_order_replay")
-                    .addKeyValue("orderId", existing.getId())
-                    .addKeyValue("status", existing.getStatus())
-                    .log("Returned idempotent order");
-            return new CreationResult(toResponse(existing), false);
-        }
+    public enum Outcome { CREATED, REPLAY, IN_PROGRESS, REJECTED, UNAVAILABLE }
+    public record CreationResult(Outcome outcome, OrderResponse response, String code, String message) {}
 
-        DeliveryOrder order = claim.order();
-        if (!claim.created()) {
-            log.atInfo().addKeyValue("event", "idempotent_order_replay")
-                    .addKeyValue("orderId", order.getId())
-                    .addKeyValue("status", order.getStatus())
-                    .log("Returned idempotent order");
-            return new CreationResult(toResponse(order), false);
+    public CreationResult create(String key, CreateOrderRequest request) {
+        if (key == null || key.isBlank() || key.length() > 100) throw new InvalidIdempotencyKeyException();
+        var claim = claimService.claim(key, fingerprint.of(request));
+        switch (claim.type()) {
+            case COMPLETED:
+                return new CreationResult(Outcome.REPLAY, get(claim.orderId()), null, null);
+            case REJECTED:
+                return new CreationResult(Outcome.REJECTED, null, claim.rejectionCode(), claim.rejectionMessage());
+            case IN_PROGRESS:
+                return new CreationResult(Outcome.IN_PROGRESS, null, null, null);
+            case ACQUIRED:
+                break;
         }
 
         try {
             var evaluation = pricingClient.evaluate(request);
-            order = updateService.complete(order.getId(), evaluation);
+            if (!evaluation.eligible()) {
+                updateService.reject(key, claim.token(), evaluation.rejectionCode(), evaluation.message());
+                log.atInfo().addKeyValue("event", "order_rejected")
+                        .addKeyValue("pricingRequestId", evaluation.requestId()).log("Order rejected");
+                return new CreationResult(Outcome.REJECTED, null, evaluation.rejectionCode(), evaluation.message());
+            }
+            DeliveryOrder order = updateService.confirm(key, claim.token(), request, evaluation);
             log.atInfo().addKeyValue("event", "order_evaluated")
                     .addKeyValue("orderId", order.getId())
                     .addKeyValue("pricingRequestId", evaluation.requestId())
-                    .addKeyValue("status", order.getStatus())
-                    .log("Order evaluation completed");
+                    .log("Order confirmed");
+            return new CreationResult(Outcome.CREATED, toResponse(order), null, null);
         } catch (RestClientException | InvalidPricingResponseException exception) {
-            order = updateService.markUnavailable(order.getId());
+            try {
+                updateService.markRetryable(key, claim.token());
+            } catch (LostClaimException lost) {
+                log.atWarn().addKeyValue("event", "idempotency_claim_lost").log("Pricing claim was superseded");
+                return new CreationResult(Outcome.IN_PROGRESS, null, null, null);
+            }
             log.atWarn().addKeyValue("event", "pricing_unavailable")
-                    .addKeyValue("orderId", order.getId())
                     .addKeyValue("failureType", exception.getClass().getSimpleName())
                     .log("Pricing evaluation unavailable");
+            return new CreationResult(Outcome.UNAVAILABLE, null, "PRICING_UNAVAILABLE",
+                    "The pricing service could not evaluate this order.");
+        } catch (LostClaimException exception) {
+            log.atWarn().addKeyValue("event", "idempotency_claim_lost").log("Pricing claim was superseded");
+            return new CreationResult(Outcome.IN_PROGRESS, null, null, null);
         }
-        return new CreationResult(toResponse(order), true);
     }
 
     public OrderResponse get(UUID id) {
-        DeliveryOrder order = repository.findById(id).orElseThrow(OrderNotFoundException::new);
-        return toResponse(order);
+        return toResponse(repository.findById(id).orElseThrow(OrderNotFoundException::new));
     }
 
     public static URI location(UUID id) {
         return URI.create("/api/v1/delivery-orders/" + id);
     }
 
-    private static void ensureSamePayload(DeliveryOrder existing, String fingerprint) {
-        if (!existing.getRequestFingerprint().equals(fingerprint)) {
-            throw new IdempotencyConflictException();
-        }
-    }
-
     private static OrderResponse toResponse(DeliveryOrder order) {
-        var price = order.getStatus() == OrderStatus.CONFIRMED
-                ? new OrderResponse.Price(order.getPriceAmount(), order.getPriceCurrency()) : null;
-        return new OrderResponse(order.getId(), order.getCustomerReference(), order.getStatus().name(),
-                price, order.getRejectionCode(), order.getRejectionMessage(),
+        return new OrderResponse(order.getId(), order.getCustomerReference(), "CONFIRMED",
+                new OrderResponse.Price(order.getPriceAmount(), order.getPriceCurrency()), null, null,
                 order.getCreatedAt().atZone(AMSTERDAM).toOffsetDateTime());
     }
-
-    public record CreationResult(OrderResponse response, boolean created) {}
 }

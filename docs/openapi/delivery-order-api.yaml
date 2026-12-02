@@ -7,7 +7,7 @@ servers:
 paths:
   /api/v1/delivery-orders:
     post:
-      summary: Create or retrieve an idempotent delivery order
+      summary: Create or retrieve an idempotent confirmed delivery order
       operationId: createDeliveryOrder
       parameters:
         - in: header
@@ -31,10 +31,18 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OrderResponse' }
         '200':
-          description: Existing idempotent result
+          description: Previously confirmed order replay
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderResponse' }
+        '202':
+          description: A matching request is currently being processed; retry using the same key
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 2 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InProgressResponse' }
         '400':
           description: Invalid request
           content:
@@ -45,6 +53,19 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '422':
+          description: Pricing evaluated the request and rejected delivery; no order is created
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/BusinessProblem' }
+        '503':
+          description: Pricing could not evaluate the request; retry using the same key
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 2 }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/BusinessProblem' }
   /api/v1/delivery-orders/{orderId}:
     get:
       summary: Retrieve a delivery order
@@ -89,17 +110,23 @@ components:
         countryCode: { type: string, enum: [NL] }
     OrderResponse:
       type: object
-      required: [orderId, customerReference, status, createdAt]
+      required: [orderId, customerReference, status, price, createdAt]
       properties:
         orderId: { type: string, format: uuid }
         customerReference: { type: string }
         status:
           type: string
-          enum: [PRICING_PENDING, CONFIRMED, REJECTED, PRICING_UNAVAILABLE]
+          enum: [CONFIRMED]
         price: { $ref: '#/components/schemas/Price' }
         rejectionCode: { type: string }
         message: { type: string }
         createdAt: { type: string, format: date-time }
+    InProgressResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status: { type: string, enum: [IN_PROGRESS] }
+        message: { type: string }
     Price:
       type: object
       required: [amount, currency]
@@ -115,3 +142,9 @@ components:
         detail: { type: string }
         instance: { type: string, format: uri-reference }
         errors: { type: object, additionalProperties: { type: string } }
+    BusinessProblem:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          properties:
+            code: { type: string, example: PRICING_UNAVAILABLE }

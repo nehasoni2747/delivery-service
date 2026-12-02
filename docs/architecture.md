@@ -3,27 +3,30 @@
 ```mermaid
 flowchart LR
   Client -->|REST/JSON, idempotency key| OrderAPI[Delivery Order API]
-  OrderAPI -->|JPA, Flyway| Orders[(PostgreSQL: delivery orders)]
+  OrderAPI -->|JPA, Flyway| Orders[(PostgreSQL: confirmed orders)]
+  OrderAPI -->|JDBC, atomic claim and lease| Idempotency[(PostgreSQL: idempotency records)]
   OrderAPI -->|REST/JSON, bounded timeout| PricingAPI[Pricing and Eligibility API]
 ```
 
-The Pricing API is stateless and owns the pricing/eligibility rules. The Order API validates the order, atomically claims its idempotency key in its own database, then calls pricing without an open database transaction. It persists the final price and outcome on the order record. HTTP business rejections are normal evaluation responses; transport errors and malformed responses result in `PRICING_UNAVAILABLE`. Each application has its own build and Docker image.
+The Pricing API is stateless and owns the pricing/eligibility rules. The Order API validates the request and atomically claims its idempotency key in its own database, then calls pricing without an open database transaction. Confirmed orders and idempotency records have separate lifecycles: only eligible deliveries are stored in `delivery_orders`; rejected outcomes and retryable processing state live in `idempotency_records`. Each application has its own build and Docker image.
 
 ## Request outcomes
 
-`POST /api/v1/delivery-orders` returns 201 for the first persisted result and 200 for a replay of the same key and payload. The order status can be `PRICING_PENDING`, `CONFIRMED`, `REJECTED`, or `PRICING_UNAVAILABLE`. A pending duplicate receives the existing pending representation rather than starting a second pricing evaluation. Reusing the key with a different normalized request is 409. Unknown order IDs are 404. Request and constraint failures use RFC 9457 Problem Details.
+`POST /api/v1/delivery-orders` returns 201 for a newly confirmed order and 200 when replaying an existing confirmed order. A business rejection returns 422 and is replayed from the idempotency record; it does not create an order. Pricing transport/server/malformed-response failures return 503 and leave the key retryable. A matching request arriving while another owner holds a live claim receives 202 with `Retry-After`. Reusing a key with different normalized content returns 409. Only confirmed orders have IDs; unknown order IDs are 404. Request and constraint failures use RFC 9457 Problem Details.
 
 The Pricing API returns HTTP 200 for both eligible and ineligible evaluations, with `eligible` and an optional rejection code distinguishing the business outcome. Invalid input is 400. This avoids treating routine eligibility decisions as server failures.
 
 ## Reliability and scaling
 
-An order row with a unique idempotency key is committed before the pricing HTTP call. PostgreSQL's unique constraint resolves cross-instance races. The losing insert reads and returns the winning row, checking the content fingerprint first. Network calls are outside transactions, with a 500 ms connect timeout, a two-second response timeout, and no retry; retrying could amplify a degraded dependency and is unnecessary for deterministic evaluations. An unavailable or malformed response is explicit and never confirms an order. A recovery worker for long-lived pending orders is a production follow-up.
+The idempotency record's primary key resolves cross-instance claim races. A 30-second lease makes abandoned `IN_PROGRESS` claims reclaimable. Every owner receives a claim token, and conditional state updates require that token. Creating an order and setting the idempotency record to `COMPLETED` share one transaction, so a stale owner cannot create an orphaned order or overwrite a newer owner's outcome. Rejections are persisted separately; transport errors or invalid responses set `RETRYABLE_FAILURE`. No database transaction is held during pricing HTTP I/O. Pricing uses a 500 ms connect timeout and a two-second response timeout, with no automatic retry yet.
+
+The lease is recovery for abandoned claims, not a background worker: a later request with the same key performs reclamation after expiry. If clients never retry, stale records remain `IN_PROGRESS` until then and no delivery order is created.
 
 ### Capacity assumptions
 
 The assessment assumes 25 order requests per second normally, 150 at peak, pricing latency of 50–150 ms normally and 2–5 seconds when degraded, and multiple Order API instances.
 
-- **Database:** Each Order API instance defaults to a maximum of 20 Hikari connections, configurable through `DB_POOL_SIZE`, and waits at most two seconds for a connection. Transactions do not hold connections during pricing calls. The combined pool sizes across all instances must fit PostgreSQL's available connections.
+- **Database:** Each Order API instance defaults to a maximum of 20 Hikari connections, configurable through `DB_POOL_SIZE`, and waits at most two seconds for a connection. Short claim/finalization transactions do not hold connections during pricing calls. The combined pool sizes across all instances must fit PostgreSQL's available connections.
 - **Timeouts:** Pricing has a 500 ms connection timeout and a two-second response timeout, with no retries. A degraded pricing request that exceeds the response timeout is marked `PRICING_UNAVAILABLE`.
 - **Threads and back-pressure:** The synchronous HTTP call occupies a servlet request thread while it waits. The application uses the server's default thread limits; timeouts bound waits, but there is no explicit rate limiter or bounded admission queue configured. Set and load-test limits for the deployment rather than treating timeouts as complete back-pressure.
 - **Horizontal scaling:** The Order API is stateless apart from PostgreSQL. Multiple instances can share the database, whose unique constraint enforces idempotency across instances. Pricing is stateless.

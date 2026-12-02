@@ -139,10 +139,9 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('Records a business rejection', function () {",
-              "    pm.response.to.have.status(201);",
-              "    pm.expect(pm.response.json().status).to.eql('REJECTED');",
-              "    pm.expect(pm.response.json().rejectionCode).to.eql('WEIGHT_LIMIT_EXCEEDED');",
+              "pm.test('Returns a business rejection without creating an order', function () {",
+              "    pm.response.to.have.status(422);",
+              "    pm.expect(pm.response.json().code).to.eql('WEIGHT_LIMIT_EXCEEDED');",
               "});"
             ]
           }

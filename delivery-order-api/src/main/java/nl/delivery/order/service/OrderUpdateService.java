@@ -1,31 +1,57 @@
 package nl.delivery.order.service;
 
+import java.time.Clock;
 import java.util.UUID;
+import nl.delivery.order.api.CreateOrderRequest;
 import nl.delivery.order.api.PricingEvaluationResponse;
 import nl.delivery.order.persistence.DeliveryOrder;
 import nl.delivery.order.persistence.DeliveryOrderRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class OrderUpdateService {
     private final DeliveryOrderRepository repository;
+    private final JdbcTemplate jdbc;
+    private final Clock clock;
 
-    public OrderUpdateService(DeliveryOrderRepository repository) {
+    public OrderUpdateService(DeliveryOrderRepository repository, JdbcTemplate jdbc, Clock clock) {
         this.repository = repository;
+        this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     @Transactional
-    public DeliveryOrder complete(UUID id, PricingEvaluationResponse evaluation) {
-        DeliveryOrder order = repository.findById(id).orElseThrow();
-        order.complete(evaluation);
+    public DeliveryOrder confirm(String key, UUID token, CreateOrderRequest request,
+            PricingEvaluationResponse evaluation) {
+        var order = repository.saveAndFlush(new DeliveryOrder(request, evaluation.price(), clock.instant()));
+        int updated = jdbc.update("""
+                UPDATE idempotency_records SET state = 'COMPLETED', order_id = ?, claim_token = NULL,
+                    lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE idempotency_key = ? AND state = 'IN_PROGRESS' AND claim_token = ?
+                """, order.getId(), key, token);
+        if (updated != 1) throw new LostClaimException();
         return order;
     }
 
     @Transactional
-    public DeliveryOrder markUnavailable(UUID id) {
-        DeliveryOrder order = repository.findById(id).orElseThrow();
-        order.markPricingUnavailable();
-        return order;
+    public void reject(String key, UUID token, String code, String message) {
+        int updated = jdbc.update("""
+                UPDATE idempotency_records SET state = 'REJECTED', rejection_code = ?, rejection_message = ?,
+                    claim_token = NULL, lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE idempotency_key = ? AND state = 'IN_PROGRESS' AND claim_token = ?
+                """, code, message, key, token);
+        if (updated != 1) throw new LostClaimException();
+    }
+
+    @Transactional
+    public void markRetryable(String key, UUID token) {
+        int updated = jdbc.update("""
+                UPDATE idempotency_records SET state = 'RETRYABLE_FAILURE', claim_token = NULL,
+                    lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE idempotency_key = ? AND state = 'IN_PROGRESS' AND claim_token = ?
+                """, key, token);
+        if (updated != 1) throw new LostClaimException();
     }
 }

@@ -54,9 +54,9 @@ curl -i http://localhost:8080/api/v1/delivery-orders \
 curl http://localhost:8080/api/v1/delivery-orders/{orderId}
 ```
 
-The pricing API can be evaluated directly with `POST /api/v1/pricing/evaluations`; its request and response models are described by the OpenAPI contract. Business rejections return HTTP 200 with `eligible:false` and a stable rejection code. The order API stores the rejected evaluation as `REJECTED` and returns the resulting order resource. A repeated idempotency key with identical normalized content returns the existing resource; a changed payload returns RFC 9457 Problem Details with HTTP 409.
+The pricing API can be evaluated directly with `POST /api/v1/pricing/evaluations`; its request and response models are described by the OpenAPI contract. Business rejections return HTTP 200 with `eligible:false` and a stable rejection code. At the order API, eligible requests create a persisted order (201), while pricing rejection returns 422 and does not create an order. If pricing is unavailable, the API returns 503 and allows the caller to retry safely with the same idempotency key. A repeated key with identical content replays the final order or rejection; changed content returns RFC 9457 Problem Details with HTTP 409.
 
-Order responses omit fields that do not apply: confirmed orders omit `rejectionCode` and `message`, while rejected or unavailable orders omit `price`.
+Only confirmed orders have an order ID and can be retrieved with GET. A request currently being evaluated elsewhere returns 202 with `Retry-After`; retry using the same key.
 
 ## Postman collections
 
@@ -64,12 +64,13 @@ Import `delivery-order-api/postman/delivery-order-api.postman_collection.json` a
 
 ## Design and operational assumptions
 
-- Idempotency keys are unique in PostgreSQL. A `PRICING_PENDING` order is committed before the upstream call; this makes concurrent requests converge on one row and avoids keeping a database transaction open over network I/O. Replays can observe `PRICING_PENDING` while the first call is running. A process crash in this brief window leaves a visible pending order; a production deployment should add a monitored recovery worker.
-- Pricing calls have bounded connect/response timeouts and no automatic retries. A timeout, server error, or malformed response is persisted as `PRICING_UNAVAILABLE`, never as a false confirmation. Clients can safely replay with the same key; this starter does not re-evaluate a persisted unavailable order.
+- A separate PostgreSQL idempotency record owns each key and SHA-256 request fingerprint. A 30-second lease allows a later request to reclaim abandoned work; a unique key and conditional claim update coordinate multiple API instances. Concurrent duplicates receive 202 while processing. Claim tokens fence stale processors: creating an order and marking the claim complete occur in one transaction, so an expired owner cannot commit after another request has reclaimed the key.
+- Pricing calls have bounded connect/response timeouts and no automatic retries yet. A timeout, server error, or malformed response returns 503 and marks the idempotency record retryable without creating an order. The client can retry with the same key. If the response was lost after a successful database commit, replay returns the existing confirmed order.
+- Business rejections are stored as idempotency outcomes, not delivery orders; replay returns the same 422 rejection. Unknown valid pricing rejection codes are exposed as `DELIVERY_NOT_ELIGIBLE` with a generic message, so upstream messages and internal details are not returned to clients. Invalid rejection payloads are treated as unavailable.
 - The order API maps known pricing rejection codes to local, client-safe messages. Unknown valid rejection codes are exposed as `DELIVERY_NOT_ELIGIBLE` with a generic message, so upstream messages and internal details are not returned to clients. Invalid rejection payloads are treated as unavailable.
 - Prices use `BigDecimal` and are stored with scale 2. Pricing uses the published delivery-type base price, one weight surcharge, and one EUR 1.00 urban surcharge when either endpoint is within 1000AA–1099ZZ. The assessment's illustrative component list conflicts with its base-price table; this implementation follows the table and exposes the actual component arithmetic.
 - Parcel weight must be a whole number of grams in JSON. Fractional values are rejected rather than silently rounded or truncated.
-- Orders store UTC instants; API timestamps are rendered with the `Europe/Amsterdam` offset. Pricing rule changes do not alter stored order prices.
+- Confirmed orders store UTC instants and the final price; API timestamps are rendered with the `Europe/Amsterdam` offset. Pricing rule changes do not alter stored order prices. V2 migrates confirmed records, rejected outcomes, and retryable pending/unavailable records from V1 without editing the applied V1 migration.
 - The Compose configuration is for local development, not production secret management. Production should use managed PostgreSQL, TLS, a secret manager, restricted network policies, and OAuth2 client credentials or mTLS between services, with role-based authorization for customer-facing access.
 
 ## Privacy and GDPR

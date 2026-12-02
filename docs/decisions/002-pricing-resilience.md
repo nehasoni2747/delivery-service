@@ -1,5 +1,5 @@
-# ADR 002: Explicit unavailable status, bounded HTTP call
+# ADR 002: Retryable pricing failure and bounded HTTP call
 
 **Status:** Accepted
 
-Use connect and response timeouts and no automatic retries. Persist `PRICING_UNAVAILABLE` for dependency errors or invalid responses and never report a false confirmation. The explicit status preserves the attempted order and gives callers a stable result. A recovery/re-evaluation policy is deliberately left as a production follow-up instead of silently retrying or changing historical pricing.
+Use bounded connect and response timeouts and do not automatically retry yet. For dependency errors or invalid responses, return `503 PRICING_UNAVAILABLE`, mark the idempotency record retryable, and create no delivery order. The client may retry with the same key; a claim lease permits later recovery if a process crashes. This avoids false confirmation and leaves retry timing under client control. Bounded automatic retry/circuit breaker policy remains a separate resilience milestone.
