@@ -34,6 +34,17 @@ mvn -f delivery-order-api/pom.xml verify -Ppostgres-integration
 
 This profile uses Testcontainers to run an isolated PostgreSQL instance. It tests the Flyway migration, concurrent HTTP requests against PostgreSQL, stored historical prices, real HTTP to the built pricing API, and failures and a timeout using a separate pricing stub. The first command builds the pricing executable used by the end-to-end test; rerun it after pricing changes. The profile requires a working Docker daemon and does not silently skip when Docker is unavailable. The regular tests use H2 and mock HTTP.
 
+### Code coverage
+
+JaCoCo generates separate HTML and XML coverage reports for each service during `verify`. From the repository root, with Java 21, Maven, and Docker running:
+
+```sh
+mvn -f pricing-eligibility-api/pom.xml clean verify
+mvn -f delivery-order-api/pom.xml clean verify -Ppostgres-integration
+```
+
+Open `pricing-eligibility-api/target/site/jacoco/index.html` and `delivery-order-api/target/site/jacoco/index.html` in a browser (on macOS, use `open <path>`). The XML files are in the same directories. Use `clean` to avoid including coverage data from a previous run. For order tests without Docker, omit `-Ppostgres-integration`; that report excludes PostgreSQL integration tests. The order report combines unit and integration test coverage of the order service. The pricing API launched as a separate process by the integration test is not instrumented; its own report reflects its Maven test run. No minimum coverage threshold is enforced.
+
 The order API expects PostgreSQL in its default runtime configuration. For a local database, start only `postgres` with Compose and set `SPRING_DATASOURCE_PASSWORD` to the same password in the order API's environment. Override `SPRING_DATASOURCE_URL` and `SPRING_DATASOURCE_USERNAME` if needed. Flyway owns schema creation. The pricing API has no database.
 
 Example request (synthetic data only):

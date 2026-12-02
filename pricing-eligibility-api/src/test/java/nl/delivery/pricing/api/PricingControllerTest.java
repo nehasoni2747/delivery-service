@@ -50,7 +50,7 @@ class PricingControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"requestId":"7cb82db3-fe9a-49e1-a0f9-fdeae2455869",
-                                 "originPostalCode":"not-a-postcode","destinationPostalCode":"5611EM",
+                                 "originPostalCode":"AB","destinationPostalCode":"5611EM",
                                  "weightInGrams":100,"deliveryType":"STANDARD"}
                                 """))
                 .andExpect(status().isBadRequest())
