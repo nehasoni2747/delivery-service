@@ -74,4 +74,20 @@ class PricingControllerTest {
                     .andExpect(jsonPath("$.title").value("Invalid request"));
         }
     }
+
+    @Test
+    void rejectsFractionalWeightsInsteadOfTruncatingThem() throws Exception {
+        String body = """
+                {"requestId":"7cb82db3-fe9a-49e1-a0f9-fdeae2455869",
+                 "originPostalCode":"1012AB","destinationPostalCode":"5611EM",
+                 "weightInGrams":%s,"deliveryType":"STANDARD"}
+                """;
+        for (String weight : java.util.List.of("2000.9", "20000.9")) {
+            mvc.perform(post("/api/v1/pricing/evaluations")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body.formatted(weight)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.title").value("Invalid request"));
+        }
+    }
 }

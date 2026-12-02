@@ -150,6 +150,26 @@ class OrderControllerIntegrationTest {
     }
 
     @Test
+    void rejectsFractionalWeightsWithoutCreatingAnOrder() throws Exception {
+        String body = """
+                {"customerReference":"DEMO-ORDER-INVALID",
+                 "sender":{"name":"Sender Example","postalCode":"1012AB","countryCode":"NL"},
+                 "recipient":{"name":"Recipient Example","postalCode":"5611EM","countryCode":"NL"},
+                 "parcel":{"weightInGrams":%s},"deliveryType":"STANDARD"}
+                """;
+        for (String weight : List.of("2000.9", "20000.9")) {
+            mvc.perform(post("/api/v1/delivery-orders")
+                            .header("Idempotency-Key", "order-key-fractional-weight")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body.formatted(weight)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.title").value("Invalid request"));
+        }
+        assertThat(repository.count()).isZero();
+        verify(pricingClient, times(0)).evaluate(any());
+    }
+
+    @Test
     void reportsInvalidPostalCodeWithReadableValidationMessage() throws Exception {
         mvc.perform(post("/api/v1/delivery-orders")
                         .header("Idempotency-Key", "order-key-bad-postcode")

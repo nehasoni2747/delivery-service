@@ -68,6 +68,7 @@ Import `delivery-order-api/postman/delivery-order-api.postman_collection.json` a
 - Pricing calls have bounded connect/response timeouts and no automatic retries. A timeout, server error, or malformed response is persisted as `PRICING_UNAVAILABLE`, never as a false confirmation. Clients can safely replay with the same key; this starter does not re-evaluate a persisted unavailable order.
 - The order API maps known pricing rejection codes to local, client-safe messages. Unknown valid rejection codes are exposed as `DELIVERY_NOT_ELIGIBLE` with a generic message, so upstream messages and internal details are not returned to clients. Invalid rejection payloads are treated as unavailable.
 - Prices use `BigDecimal` and are stored with scale 2. Pricing uses the published delivery-type base price, one weight surcharge, and one EUR 1.00 urban surcharge when either endpoint is within 1000AA–1099ZZ. The assessment's illustrative component list conflicts with its base-price table; this implementation follows the table and exposes the actual component arithmetic.
+- Parcel weight must be a whole number of grams in JSON. Fractional values are rejected rather than silently rounded or truncated.
 - Orders store UTC instants; API timestamps are rendered with the `Europe/Amsterdam` offset. Pricing rule changes do not alter stored order prices.
 - The Compose configuration is for local development, not production secret management. Production should use managed PostgreSQL, TLS, a secret manager, restricted network policies, and OAuth2 client credentials or mTLS between services, with role-based authorization for customer-facing access.
 
@@ -77,6 +78,6 @@ Collect only the sender/recipient names, postal codes, and country needed to arr
 
 ## Performance and incomplete production work
 
-The synchronous design is sized as a starter for the stated 25 normal / 150 peak requests per second: use bounded HTTP timeouts, a small Hikari connection pool, database uniqueness rather than in-memory coordination, and horizontal stateless API instances. PostgreSQL pool size and servlet thread limits should be load-tested against the target deployment; production should add rate limiting/back-pressure, dashboards and alerts, authentication/authorization, secret injection, and a pending-order recovery mechanism. No distributed tracing exporter, authentication provider, or load-test profile is included.
+The synchronous design is a starter for the stated 25 normal / 150 peak requests per second, not a verified throughput guarantee. It uses bounded HTTP timeouts, a Hikari connection pool, database uniqueness rather than in-memory coordination, and horizontal stateless API instances. PostgreSQL pool size and servlet thread limits should be load-tested against the target deployment; production should add rate limiting/back-pressure, dashboards and alerts, authentication/authorization, secret injection, and a pending-order recovery mechanism. No distributed tracing exporter, authentication provider, or load-test profile is included.
 
 See [architecture](docs/architecture.md) and [decision records](docs/decisions/) for boundaries and trade-offs.

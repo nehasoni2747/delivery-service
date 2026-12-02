@@ -4,6 +4,7 @@ spring:
   jackson:
     deserialization:
       fail-on-numbers-for-enums: true
+      accept-float-as-int: false
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/delivery}
     username: ${SPRING_DATASOURCE_USERNAME:delivery}
