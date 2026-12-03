@@ -1,5 +1,6 @@
 package nl.delivery.order.api;
 
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
@@ -39,6 +40,7 @@ import nl.delivery.order.service.PricingClient;
 })
 @AutoConfigureMockMvc
 class OrderControllerIntegrationTest {
+    private static final String CONTRACT = "/openapi/delivery-order-api.yaml";
     @Autowired MockMvc mvc;
     @Autowired DeliveryOrderRepository repository;
     @Autowired JdbcTemplate jdbc;
@@ -81,6 +83,7 @@ class OrderControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
                 .andExpect(status().isCreated())
+                .andExpect(openApi().isValid(CONTRACT))
                 .andExpect(header().exists("Location"))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.price.amount").value(4.95))
@@ -94,12 +97,14 @@ class OrderControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
                 .andExpect(status().isOk())
+                .andExpect(openApi().isValid(CONTRACT))
                 .andExpect(jsonPath("$.orderId").value(orderId))
                 .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.message").doesNotHaveJsonPath());
 
         mvc.perform(get("/api/v1/delivery-orders/{id}", orderId))
                 .andExpect(status().isOk())
+                .andExpect(openApi().isValid(CONTRACT))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.message").doesNotHaveJsonPath());
@@ -130,6 +135,7 @@ class OrderControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body.replace("500", "501")))
                 .andExpect(status().isConflict())
+                .andExpect(openApi().isValid(CONTRACT))
                 .andExpect(jsonPath("$.title").value("Idempotency conflict"));
     }
 
@@ -207,6 +213,7 @@ class OrderControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isServiceUnavailable())
+                .andExpect(openApi().isValid(CONTRACT))
                 .andExpect(jsonPath("$.code").value("PRICING_UNAVAILABLE"));
         assertThat(repository.count()).isZero();
         mvc.perform(post("/api/v1/delivery-orders").header("Idempotency-Key", "order-key-3")
@@ -266,6 +273,7 @@ class OrderControllerIntegrationTest {
                             .header("Idempotency-Key", "order-key-concurrent")
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isAccepted())
+                    .andExpect(openApi().isValid(CONTRACT))
                     .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
             finishPricing.countDown();
             var firstResult = first.get(5, TimeUnit.SECONDS);
@@ -295,6 +303,7 @@ class OrderControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isUnprocessableEntity())
+                .andExpect(openApi().isValid(CONTRACT))
                 .andExpect(jsonPath("$.code").value("WEIGHT_LIMIT_EXCEEDED"));
         assertThat(repository.count()).isZero();
         verify(pricingClient, times(1)).evaluate(any());

@@ -34,6 +34,8 @@ mvn -f delivery-order-api/pom.xml verify -Ppostgres-integration
 
 This profile uses Testcontainers to run an isolated PostgreSQL instance. It tests the Flyway migration, concurrent HTTP requests against PostgreSQL, stored historical prices, real HTTP to the built pricing API, and failures and a timeout using a separate pricing stub. The first command builds the pricing executable used by the end-to-end test; rerun it after pricing changes. The profile requires a working Docker daemon and does not silently skip when Docker is unavailable. The regular tests use H2 and mock HTTP.
 
+GitHub Actions runs both Maven `clean verify` builds on every push and pull request, including the PostgreSQL profile. Controller tests validate selected valid requests and responses against the checked-in OpenAPI YAML, including order 202 and 503 outcomes. These examples catch contract drift in exercised scenarios, not every possible input or undocumented endpoint; expand them when changing API behavior. The contracts remain manually maintained.
+
 ### Code coverage
 
 JaCoCo generates separate HTML and XML coverage reports for each service during `verify`. From the repository root, with Java 21, Maven, and Docker running:
@@ -90,6 +92,6 @@ Collect only the sender/recipient names, postal codes, and country needed to arr
 
 ## Performance and incomplete production work
 
-The synchronous design is a starter for the stated 25 normal / 150 peak requests per second, not a verified throughput guarantee. Virtual threads are disabled by default; set `VIRTUAL_THREADS_ENABLED=true` before starting Compose to evaluate them. PostgreSQL pool size, concurrency and both thread modes should be load-tested against the target deployment; production should add rate limiting/back-pressure, dashboards and alerts, authentication/authorization, and secret injection. No distributed tracing exporter, authentication provider, or load-test profile is included.
+The synchronous design is a starter for the stated 25 normal / 150 peak requests per second, not a verified throughput guarantee. Virtual threads are disabled by default; set `VIRTUAL_THREADS_ENABLED=true` before starting Compose to evaluate them. PostgreSQL pool size, concurrency and both thread modes should be load-tested against the target deployment; production should add rate limiting/back-pressure, dashboards and alerts (including circuit-breaker state), authentication/authorization, and secret injection. No distributed tracing exporter, authentication provider, load-test profile, or idempotency retention/cleanup is included. Define the replay window and a safe cleanup policy before enabling deletion; see [ADR 006](docs/decisions/006-privacy-retention.md).
 
 See [architecture](docs/architecture.md) and [decision records](docs/decisions/) for boundaries and trade-offs.

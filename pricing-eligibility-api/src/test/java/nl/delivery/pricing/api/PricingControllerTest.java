@@ -1,5 +1,6 @@
 package nl.delivery.pricing.api;
 
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -17,6 +18,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @SpringBootTest
 @AutoConfigureMockMvc
 class PricingControllerTest {
+    private static final String CONTRACT = "/openapi/pricing-eligibility-api.yaml";
     @Autowired MockMvc mvc;
 
     @Test
@@ -31,6 +33,19 @@ class PricingControllerTest {
     }
 
     @Test
+    void eligibleResponseMatchesContract() throws Exception {
+        mvc.perform(post("/api/v1/pricing/evaluations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"requestId":"7cb82db3-fe9a-49e1-a0f9-fdeae2455869",
+                                 "originPostalCode":"1012AB","destinationPostalCode":"5611EM",
+                                 "weightInGrams":100,"deliveryType":"STANDARD"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(openApi().isValid(CONTRACT));
+    }
+
+    @Test
     void returnsBusinessRejectionAsSuccessfulEvaluation() throws Exception {
         mvc.perform(post("/api/v1/pricing/evaluations")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -40,6 +55,7 @@ class PricingControllerTest {
                                  "weightInGrams":20001,"deliveryType":"STANDARD"}
                                 """))
                 .andExpect(status().isOk())
+                .andExpect(openApi().isValid(CONTRACT))
                 .andExpect(jsonPath("$.eligible").value(false))
                 .andExpect(jsonPath("$.rejectionCode").value("WEIGHT_LIMIT_EXCEEDED"));
     }
