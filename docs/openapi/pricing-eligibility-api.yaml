@@ -34,8 +34,8 @@ components:
       required: [requestId, originPostalCode, destinationPostalCode, weightInGrams, deliveryType]
       properties:
         requestId: { type: string, format: uuid }
-        originPostalCode: { type: string, example: '1012 AB' }
-        destinationPostalCode: { type: string, example: '5611EM' }
+        originPostalCode: { type: string, maxLength: 10, pattern: '^[1-9][0-9]{3}\s?[A-Za-z]{2}$', example: '1012 AB' }
+        destinationPostalCode: { type: string, maxLength: 10, pattern: '^[1-9][0-9]{3}\s?[A-Za-z]{2}$', example: '5611EM' }
         weightInGrams: { type: integer, format: int32, minimum: 1 }
         deliveryType: { type: string, enum: [STANDARD, NEXT_DAY, SAME_DAY] }
     EvaluationResponse:

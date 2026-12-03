@@ -12,7 +12,7 @@ The Pricing API is stateless and owns the pricing/eligibility rules. The Order A
 
 ## Request outcomes
 
-`POST /api/v1/delivery-orders` returns 201 for a newly confirmed order and 200 when replaying an existing confirmed order. A business rejection returns 422 and is replayed from the idempotency record; it does not create an order. Pricing transport/server/malformed-response failures return 503 and leave the key retryable. A matching request arriving while another owner holds a live claim receives 202 with `Retry-After`. Reusing a key with different normalized content returns 409. Only confirmed orders have IDs; unknown order IDs are 404. Request and constraint failures use RFC 9457 Problem Details.
+`POST /api/v1/delivery-orders` returns 201 for a newly confirmed order and 200 when replaying an existing confirmed order. A business rejection returns 422 and is replayed from the idempotency record; it does not create an order. Pricing transport/server failures return 503; unexpected pricing 4xx and malformed responses return 502 `PRICING_INTEGRATION_ERROR`. Both leave the key retryable, but integration errors should be investigated before retrying. A matching request arriving while another owner holds a live claim receives 202 with `Retry-After`. Reusing a key with different normalized content returns 409. Only confirmed orders have IDs; unknown order IDs are 404. Request and constraint failures use RFC 9457 Problem Details.
 
 The Pricing API returns HTTP 200 for both eligible and ineligible evaluations, with `eligible` and an optional rejection code distinguishing the business outcome. Invalid input is 400. This avoids treating routine eligibility decisions as server failures.
 
@@ -42,7 +42,7 @@ Only a newly acquired claim calls pricing. A duplicate with the same fingerprint
 
 ### Pricing resilience
 
-Each evaluation uses a 500 ms connect timeout and a two-second read timeout per attempt. Resilience4j retries **once**, with 100–200 ms jitter, only for connection refusal and HTTP 502, 503 or 504. Both attempts use the same pricing request ID. HTTP 500, read timeouts, 4xx responses, malformed responses and normal business rejections are not retried. Exhausted failures return 503 and leave the idempotency record retryable.
+Each evaluation uses a 500 ms connect timeout and a two-second response timeout per attempt. Resilience4j retries **once**, with 100–200 ms jitter, only for connection refusal, connection timeout and HTTP 502, 503 or 504. Both attempts use the same pricing request ID. HTTP 500, read timeouts, 4xx responses, malformed responses and normal business rejections are not retried. Exhausted transport/server failures return 503 and leave the idempotency record retryable.
 
 The circuit breaker is per Order API instance and wraps the retry, so each logical evaluation counts once. After at least 10 calls, it opens at 50% failure in a 20-call window. Open calls fail fast without contacting pricing; after 10 seconds, up to three half-open trial calls determine recovery. Normal business rejections count as successes; 4xx responses do not affect the breaker. The breaker is not shared across instances or persisted across restarts.
 

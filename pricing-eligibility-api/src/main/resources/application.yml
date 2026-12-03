@@ -6,6 +6,21 @@ spring:
     deserialization:
       fail-on-numbers-for-enums: true
       accept-float-as-int: false
+tariff:
+  max-weight-grams: 20000
+  base-prices:
+    STANDARD: 4.95
+    NEXT_DAY: 6.95
+    SAME_DAY: 11.95
+  weight-bands:
+    - { up-to-grams: 2000, surcharge: 0.00 }
+    - { up-to-grams: 5000, surcharge: 1.00 }
+    - { up-to-grams: 10000, surcharge: 2.50 }
+    - { up-to-grams: 20000, surcharge: 5.00 }
+  urban-area:
+    from: 1000
+    to: 1099
+    surcharge: 1.00
 server:
   port: ${SERVER_PORT:8081}
   shutdown: graceful

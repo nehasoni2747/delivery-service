@@ -18,7 +18,7 @@ paths:
           name: X-Correlation-Id
           required: false
           description: A randomly generated UUIDv4; invalid values are replaced by the service.
-          schema: { type: string, format: uuid }
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -67,6 +67,18 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/BusinessProblem' }
+        '502':
+          description: Pricing returned an unexpected response or client error. No order was created; investigate the integration before retrying the same request and key.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/BusinessProblem' }
+              example:
+                type: about:blank
+                title: Pricing integration error
+                status: 502
+                detail: The pricing service returned an unexpected response.
+                instance: /api/v1/delivery-orders
+                code: PRICING_INTEGRATION_ERROR
         '503':
           description: Pricing could not evaluate the request or its circuit is open. No order was created; retry the identical request with the same key after the indicated delay.
           headers:
@@ -124,7 +136,7 @@ components:
       required: [name, postalCode, countryCode]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
-        postalCode: { type: string, pattern: '^\d{4}\s?[A-Za-z]{2}$' }
+        postalCode: { type: string, pattern: '^[1-9][0-9]{3}\s?[A-Za-z]{2}$' }
         countryCode: { type: string, enum: [NL] }
     OrderResponse:
       type: object

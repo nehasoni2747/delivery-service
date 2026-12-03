@@ -7,13 +7,13 @@ import java.util.UUID;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record OrderResponse(
-        UUID orderId,
-        String customerReference,
-        String status,
-        Price price,
-        String rejectionCode,
-        String message,
-        OffsetDateTime createdAt) {
+    UUID orderId,
+    String customerReference,
+    String status,
+    Price price,
+    String rejectionCode,
+    String message,
+    OffsetDateTime createdAt) {
 
-    public record Price(BigDecimal amount, String currency) {}
+  public record Price(BigDecimal amount, String currency) {}
 }

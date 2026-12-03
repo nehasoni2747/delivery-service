@@ -1,23 +1,49 @@
 package nl.delivery.pricing.api;
 
-import jakarta.validation.Valid;
-import nl.delivery.pricing.domain.PricingPolicy;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
+import nl.delivery.pricing.domain.DeliveryType;
+import nl.delivery.pricing.domain.PricingEvaluationService;
+import nl.delivery.pricing.generated.api.ApiApi;
+import nl.delivery.pricing.generated.model.Price;
+import nl.delivery.pricing.generated.model.PriceComponent;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/v1/pricing/evaluations")
-public class PricingController {
-    private final PricingPolicy pricingPolicy;
+public class PricingController implements ApiApi {
+  private final PricingEvaluationService pricingPolicy;
 
-    public PricingController(PricingPolicy pricingPolicy) {
-        this.pricingPolicy = pricingPolicy;
-    }
+  public PricingController(PricingEvaluationService pricingPolicy) {
+    this.pricingPolicy = pricingPolicy;
+  }
 
-    @PostMapping
-    public EvaluationResponse evaluate(@Valid @RequestBody EvaluationRequest request) {
-        return pricingPolicy.evaluate(request);
+  @Override
+  public ResponseEntity<nl.delivery.pricing.generated.model.EvaluationResponse> evaluatePrice(
+      nl.delivery.pricing.generated.model.EvaluationRequest request) {
+    var evaluation =
+        pricingPolicy.evaluate(
+            new EvaluationRequest(
+                request.getRequestId(),
+                request.getOriginPostalCode(),
+                request.getDestinationPostalCode(),
+                request.getWeightInGrams(),
+                DeliveryType.valueOf(request.getDeliveryType().getValue())));
+    var response =
+        new nl.delivery.pricing.generated.model.EvaluationResponse(
+            evaluation.requestId(), evaluation.eligible(), evaluation.evaluatedAt());
+    if (evaluation.price() != null) {
+      response.price(
+          new Price().amount(evaluation.price().amount()).currency(evaluation.price().currency()));
     }
+    response.priceComponents(
+        evaluation.priceComponents().stream()
+            .map(
+                component ->
+                    new PriceComponent()
+                        .type(PriceComponent.TypeEnum.fromValue(component.type()))
+                        .amount(component.amount()))
+            .toList());
+    response.rejectionCode(evaluation.rejectionCode());
+    response.message(evaluation.message());
+    return ResponseEntity.ok(response);
+  }
 }

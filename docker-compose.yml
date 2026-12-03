@@ -16,7 +16,9 @@ services:
       retries: 10
 
   pricing-eligibility-api:
-    build: ./pricing-eligibility-api
+    build:
+      context: .
+      dockerfile: pricing-eligibility-api/Dockerfile
     ports:
       - "8081:8081"
     environment:
@@ -28,7 +30,9 @@ services:
       retries: 5
 
   delivery-order-api:
-    build: ./delivery-order-api
+    build:
+      context: .
+      dockerfile: delivery-order-api/Dockerfile
     ports:
       - "8080:8080"
     environment:

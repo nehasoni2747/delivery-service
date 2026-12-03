@@ -5,6 +5,7 @@ spring:
     virtual:
       enabled: ${VIRTUAL_THREADS_ENABLED:false}
   jackson:
+    default-property-inclusion: non_null
     deserialization:
       fail-on-numbers-for-enums: true
       accept-float-as-int: false
