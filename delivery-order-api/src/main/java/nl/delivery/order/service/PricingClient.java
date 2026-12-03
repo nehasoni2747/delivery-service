@@ -3,20 +3,28 @@ package nl.delivery.order.service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.UUID;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.retry.Retry;
 import nl.delivery.order.api.CreateOrderRequest;
 import nl.delivery.order.api.PricingEvaluationRequest;
 import nl.delivery.order.api.PricingEvaluationResponse;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 @Component
 public class PricingClient {
     private static final BigDecimal MAX_STORED_PRICE = new BigDecimal("99999999.99");
     private final RestClient restClient;
+    private final CircuitBreaker circuitBreaker;
+    private final Retry retry;
 
-    public PricingClient(RestClient pricingRestClient) {
+    public PricingClient(RestClient pricingRestClient, CircuitBreaker pricingCircuitBreaker, Retry pricingRetry) {
         this.restClient = pricingRestClient;
+        this.circuitBreaker = pricingCircuitBreaker;
+        this.retry = pricingRetry;
     }
 
     public PricingEvaluationResponse evaluate(CreateOrderRequest request) {
@@ -26,13 +34,21 @@ public class PricingClient {
                 normalize(request.recipient().postalCode()),
                 request.parcel().weightInGrams(),
                 request.deliveryType().name());
+        try {
+            return circuitBreaker.executeSupplier(() -> retry.executeSupplier(() -> evaluateOnce(evaluationRequest)));
+        } catch (CallNotPermittedException exception) {
+            throw new RestClientException("Pricing circuit is open", exception);
+        }
+    }
+
+    private PricingEvaluationResponse evaluateOnce(PricingEvaluationRequest evaluationRequest) {
         var call = restClient.post().uri("/api/v1/pricing/evaluations");
         String correlationId = MDC.get("correlationId");
         if (correlationId != null) {
             call.header("X-Correlation-Id", correlationId);
         }
         var response = call.body(evaluationRequest).retrieve().body(PricingEvaluationResponse.class);
-        validate(response, requestId);
+        validate(response, evaluationRequest.requestId());
         if (response.eligible()) {
             return response;
         }

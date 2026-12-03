@@ -16,13 +16,14 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import nl.delivery.order.api.CreateOrderRequest;
 import nl.delivery.order.domain.DeliveryType;
+import nl.delivery.order.config.PricingResilienceConfiguration;
 
 class PricingClientTest {
     @Test
     void sendsJsonOverHttpAndDeserializesPricingResponse() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        var client = new PricingClient(builder.baseUrl("http://pricing").build());
+        var client = client(builder);
         server.expect(requestTo("http://pricing/api/v1/pricing/evaluations"))
                 .andExpect(method(HttpMethod.POST))
                 .andRespond(httpRequest -> {
@@ -148,6 +149,12 @@ class PricingClientTest {
                 new CreateOrderRequest.Party("Sender", "1012AB", "NL"),
                 new CreateOrderRequest.Party("Recipient", "5611EM", "NL"),
                 new CreateOrderRequest.Parcel(500), DeliveryType.STANDARD);
-        return new PricingClient(builder.baseUrl("http://pricing").build()).evaluate(request);
+        return client(builder).evaluate(request);
+    }
+
+    private static PricingClient client(RestClient.Builder builder) {
+        var config = new PricingResilienceConfiguration();
+        return new PricingClient(builder.baseUrl("http://pricing").build(),
+                config.pricingCircuitBreaker(), config.pricingRetry());
     }
 }

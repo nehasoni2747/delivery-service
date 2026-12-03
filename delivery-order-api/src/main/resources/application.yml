@@ -1,6 +1,9 @@
 spring:
   application:
     name: delivery-order-api
+  threads:
+    virtual:
+      enabled: ${VIRTUAL_THREADS_ENABLED:false}
   jackson:
     deserialization:
       fail-on-numbers-for-enums: true

@@ -5,7 +5,7 @@ flowchart LR
   Client -->|REST/JSON, idempotency key| OrderAPI[Delivery Order API]
   OrderAPI -->|JPA, Flyway| Orders[(PostgreSQL: confirmed orders)]
   OrderAPI -->|JDBC, atomic claim and lease| Idempotency[(PostgreSQL: idempotency records)]
-  OrderAPI -->|REST/JSON, bounded timeout| PricingAPI[Pricing and Eligibility API]
+  OrderAPI -->|REST/JSON, timeout, retry, circuit breaker| PricingAPI[Pricing and Eligibility API]
 ```
 
 The Pricing API is stateless and owns the pricing/eligibility rules. The Order API validates the request and atomically claims its idempotency key in its own database, then calls pricing without an open database transaction. Confirmed orders and idempotency records have separate lifecycles: only eligible deliveries are stored in `delivery_orders`; rejected outcomes and retryable processing state live in `idempotency_records`. Each application has its own build and Docker image.
@@ -18,7 +18,35 @@ The Pricing API returns HTTP 200 for both eligible and ineligible evaluations, w
 
 ## Reliability and scaling
 
-The idempotency record's primary key resolves cross-instance claim races. A 30-second lease makes abandoned `IN_PROGRESS` claims reclaimable. Every owner receives a claim token, and conditional state updates require that token. Creating an order and setting the idempotency record to `COMPLETED` share one transaction, so a stale owner cannot create an orphaned order or overwrite a newer owner's outcome. Rejections are persisted separately; transport errors or invalid responses set `RETRYABLE_FAILURE`. No database transaction is held during pricing HTTP I/O. Pricing uses a 500 ms connect timeout and a two-second response timeout, with no automatic retry yet.
+The idempotency record's primary key resolves cross-instance claim races. A 30-second lease makes abandoned `IN_PROGRESS` claims reclaimable. Every owner receives a claim token, and conditional state updates require that token. Creating an order and setting the idempotency record to `COMPLETED` share one transaction, so a stale owner cannot create an orphaned order or overwrite a newer owner's outcome. Rejections are persisted separately; exhausted transport errors or invalid responses set `RETRYABLE_FAILURE`. No database transaction is held during pricing HTTP I/O.
+
+### Request sequence
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant O as Order API
+  participant DB as PostgreSQL
+  participant P as Pricing API
+  C->>O: POST with Idempotency-Key
+  O->>DB: Atomically claim key and fingerprint
+  DB-->>O: Owner token, replay, conflict, or in-progress
+  O->>P: Evaluate (bounded timeout, optional retry)
+  P-->>O: Price, business rejection, or failure
+  O->>DB: Finalize with owner token
+  Note over O,DB: Confirmed order and completion commit together
+  O-->>C: 201, 200, 202, 409, 422, or 503
+```
+
+Only a newly acquired claim calls pricing. A duplicate with the same fingerprint receives 202 while processing or the stored result after completion; a different fingerprint receives 409. If an expired claim is reclaimed, the old token cannot finalize it, even if its pricing call completes later.
+
+### Pricing resilience
+
+Each evaluation uses a 500 ms connect timeout and a two-second read timeout per attempt. Resilience4j retries **once**, with 100–200 ms jitter, only for connection refusal and HTTP 502, 503 or 504. Both attempts use the same pricing request ID. HTTP 500, read timeouts, 4xx responses, malformed responses and normal business rejections are not retried. Exhausted failures return 503 and leave the idempotency record retryable.
+
+The circuit breaker is per Order API instance and wraps the retry, so each logical evaluation counts once. After at least 10 calls, it opens at 50% failure in a 20-call window. Open calls fail fast without contacting pricing; after 10 seconds, up to three half-open trial calls determine recovery. Normal business rejections count as successes; 4xx responses do not affect the breaker. The breaker is not shared across instances or persisted across restarts.
+
+Retry and circuit transitions are structured events without request bodies or personal data. Correlation IDs are propagated; distributed trace/span IDs and an external tracing exporter are not implemented. `/actuator/health`, `/actuator/info`, and `/actuator/metrics` are available, but these breaker events are logs, not exposed breaker metrics.
 
 The lease is recovery for abandoned claims, not a background worker: a later request with the same key performs reclamation after expiry. If clients never retry, stale records remain `IN_PROGRESS` until then and no delivery order is created.
 
@@ -27,8 +55,8 @@ The lease is recovery for abandoned claims, not a background worker: a later req
 The assessment assumes 25 order requests per second normally, 150 at peak, pricing latency of 50–150 ms normally and 2–5 seconds when degraded, and multiple Order API instances.
 
 - **Database:** Each Order API instance defaults to a maximum of 20 Hikari connections, configurable through `DB_POOL_SIZE`, and waits at most two seconds for a connection. Short claim/finalization transactions do not hold connections during pricing calls. The combined pool sizes across all instances must fit PostgreSQL's available connections.
-- **Timeouts:** Pricing has a 500 ms connection timeout and a two-second response timeout, with no retries. A degraded pricing request that exceeds the response timeout is marked `PRICING_UNAVAILABLE`.
-- **Threads and back-pressure:** The synchronous HTTP call occupies a servlet request thread while it waits. The application uses the server's default thread limits; timeouts bound waits, but there is no explicit rate limiter or bounded admission queue configured. Set and load-test limits for the deployment rather than treating timeouts as complete back-pressure.
+- **Timeouts:** Pricing has a 500 ms connection timeout and a two-second response timeout per attempt, with at most one retry for selected failures. These are not a hard end-to-end deadline. A degraded pricing request that exceeds the read timeout returns `PRICING_UNAVAILABLE`.
+- **Threads and back-pressure:** The synchronous HTTP call occupies a request thread while it waits. Platform threads remain the default. Set `VIRTUAL_THREADS_ENABLED=true` to try Java 21 virtual threads; compare both modes under normal and degraded latency before deciding on deployment. Virtual threads do not increase database or downstream capacity, and timeouts and a circuit breaker do not replace admission control. No explicit rate limiter or bounded admission queue is configured.
 - **Horizontal scaling:** The Order API is stateless apart from PostgreSQL. Multiple instances can share the database, whose unique constraint enforces idempotency across instances. Pricing is stateless.
 
 These are design assumptions, not measured throughput guarantees. Load-test normal and peak traffic, including degraded pricing and database contention, before claiming the target capacity. Health, info, and metrics actuator endpoints are exposed. A correlation ID is accepted or generated and propagated to the pricing call.

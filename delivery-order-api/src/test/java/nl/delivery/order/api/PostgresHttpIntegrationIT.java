@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,7 @@ class PostgresHttpIntegrationIT {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final AtomicInteger PRICING_CALLS = new AtomicInteger();
     private static final AtomicInteger PRICING_STATUS = new AtomicInteger(200);
+    private static final AtomicInteger PRICING_TRANSIENT_FAILURES = new AtomicInteger();
     private static final AtomicInteger PRICING_DELAY_MS = new AtomicInteger();
     private static final AtomicReference<String> PRICING_BASE = new AtomicReference<>("6.95");
     private static final java.util.concurrent.ExecutorService PRICING_THREADS = Executors.newCachedThreadPool();
@@ -66,6 +68,7 @@ class PostgresHttpIntegrationIT {
     @Autowired OrderClaimService claims;
     @Autowired OrderUpdateService updates;
     @Autowired JdbcTemplate jdbc;
+    @Autowired CircuitBreaker pricingCircuitBreaker;
     @LocalServerPort int port;
 
     @DynamicPropertySource
@@ -83,8 +86,10 @@ class PostgresHttpIntegrationIT {
         repository.deleteAll();
         PRICING_CALLS.set(0);
         PRICING_STATUS.set(200);
+        PRICING_TRANSIENT_FAILURES.set(0);
         PRICING_DELAY_MS.set(0);
         PRICING_BASE.set("6.95");
+        pricingCircuitBreaker.reset();
     }
 
     @AfterAll
@@ -128,6 +133,28 @@ class PostgresHttpIntegrationIT {
         assertThat(create("timeout", ORDER).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(repository.count()).isEqualTo(1);
         assertThat(PRICING_CALLS.get()).isEqualTo(3);
+    }
+
+    @Test
+    void transientGatewayFailureRetriesAndCreatesOnlyOneOrder() {
+        PRICING_TRANSIENT_FAILURES.set(1);
+        assertThat(create("transient-retry", ORDER).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(PRICING_CALLS.get()).isEqualTo(2);
+        assertThat(repository.count()).isEqualTo(1);
+        assertThat(create("transient-retry", ORDER).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(PRICING_CALLS.get()).isEqualTo(2);
+    }
+
+    @Test
+    void openCircuitReturnsUnavailableAndSameKeyRecoversAfterCircuitCloses() {
+        pricingCircuitBreaker.transitionToOpenState();
+        assertThat(create("open-circuit", ORDER).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(PRICING_CALLS.get()).isZero();
+        assertThat(repository.count()).isZero();
+        pricingCircuitBreaker.reset();
+        assertThat(create("open-circuit", ORDER).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(PRICING_CALLS.get()).isEqualTo(1);
+        assertThat(repository.count()).isEqualTo(1);
     }
 
     @Test
@@ -235,7 +262,8 @@ class PostgresHttpIntegrationIT {
                 try {
                     String id = JSON.readTree(exchange.getRequestBody()).get("requestId").asText();
                     if (delay > 0) Thread.sleep(delay);
-                    int status = PRICING_STATUS.get();
+                    int status = PRICING_TRANSIENT_FAILURES.getAndUpdate(value -> Math.max(0, value - 1)) > 0
+                            ? 502 : PRICING_STATUS.get();
                     String base = PRICING_BASE.get();
                     String body = status != 200 ? "{}" : """
                             {"requestId":"%s","eligible":true,

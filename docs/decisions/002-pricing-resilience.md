@@ -1,5 +1,7 @@
-# ADR 002: Retryable pricing failure and bounded HTTP call
+# ADR 002: Bounded retries and circuit breaker for pricing
 
 **Status:** Accepted
 
-Use bounded connect and response timeouts and do not automatically retry yet. For dependency errors or invalid responses, return `503 PRICING_UNAVAILABLE`, mark the idempotency record retryable, and create no delivery order. The client may retry with the same key; a claim lease permits later recovery if a process crashes. This avoids false confirmation and leaves retry timing under client control. Bounded automatic retry/circuit breaker policy remains a separate resilience milestone.
+Use 500 ms connection and two-second response timeouts. Retry once with 100–200 ms jitter for connection refusal and HTTP 502, 503 or 504; do not retry read timeouts, HTTP 500, 4xx responses, invalid payloads or business rejections. Pricing is a stateless evaluation, and both attempts use the same pricing request ID.
+
+A per-instance Resilience4j circuit breaker wraps the retry operation: a logical evaluation counts once. It opens at 50% failure after at least 10 calls in a 20-call window, remains open for 10 seconds, and permits three half-open trial calls. Business rejections count as successes and HTTP 4xx responses are ignored by the breaker. An open circuit fails fast; exhausted calls and invalid responses return `503 PRICING_UNAVAILABLE`, mark the idempotency claim retryable, and create no order. The caller can retry with the same idempotency key. A 30-second claim lease remains longer than the configured per-attempt timeouts and backoff, but is not a hard end-to-end deadline; token fencing protects against late completions.
