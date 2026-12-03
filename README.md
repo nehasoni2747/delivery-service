@@ -38,7 +38,7 @@ GitHub Actions runs both Maven `clean verify` builds on every push and pull requ
 
 Both Dockerfiles use the repository root as the build context so the generator can read the contracts. Compose handles this automatically; for a manual build use `docker build -f pricing-eligibility-api/Dockerfile .` or `docker build -f delivery-order-api/Dockerfile .` from the repository root.
 
-Both builds also check Java formatting with Spotless. To format changes before building, run `mvn -f pricing-eligibility-api/pom.xml spotless:apply` and `mvn -f delivery-order-api/pom.xml spotless:apply`.
+Both builds also check Java formatting with Spotless. JaCoCo excludes OpenAPI-generated model/interface boilerplate from the coverage totals and enforces a 90% line-coverage minimum for pricing and 85% for delivery orders in CI. To format changes before building, run `mvn -f pricing-eligibility-api/pom.xml spotless:apply` and `mvn -f delivery-order-api/pom.xml spotless:apply`.
 
 ### Code coverage
 
