@@ -1,5 +1,6 @@
 package nl.delivery.pricing.domain;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 import nl.delivery.pricing.config.TariffProperties;
 import org.springframework.core.annotation.Order;
@@ -15,12 +16,19 @@ public class UrbanAreaSurchargeRule implements PriceComponentRule {
   }
 
   public Optional<Component> evaluate(PricingInput input) {
-    var urban = tariff.urbanArea();
-    boolean applies =
-        inRange(input.origin().area(), urban) || inRange(input.destination().area(), urban);
-    return applies
-        ? Optional.of(new Component("URBAN_AREA_SURCHARGE", new Money(urban.surcharge())))
-        : Optional.empty();
+    BigDecimal maxMatchingSurcharge = null;
+    for (TariffProperties.UrbanArea urbanArea : tariff.urbanAreas()) {
+      if (inRange(input.origin().area(), urbanArea)
+          || inRange(input.destination().area(), urbanArea)) {
+        BigDecimal surcharge = urbanArea.surcharge();
+        if (maxMatchingSurcharge == null || surcharge.compareTo(maxMatchingSurcharge) > 0) {
+          maxMatchingSurcharge = surcharge;
+        }
+      }
+    }
+    return maxMatchingSurcharge == null
+        ? Optional.empty()
+        : Optional.of(new Component("URBAN_AREA_SURCHARGE", new Money(maxMatchingSurcharge)));
   }
 
   private static boolean inRange(int area, TariffProperties.UrbanArea urban) {

@@ -148,6 +148,9 @@ components:
           type: string
           enum: [CONFIRMED]
         price: { $ref: '#/components/schemas/Price' }
+        priceComponents:
+          type: array
+          items: { $ref: '#/components/schemas/PriceComponent' }
         rejectionCode: { type: string }
         message: { type: string }
         createdAt: { type: string, format: date-time }
@@ -163,6 +166,12 @@ components:
       properties:
         amount: { type: number, example: 8.95 }
         currency: { type: string, example: EUR }
+    PriceComponent:
+      type: object
+      required: [type, amount]
+      properties:
+        type: { type: string, example: BASE_PRICE }
+        amount: { type: number, example: 6.95 }
     ProblemDetails:
       type: object
       properties:

@@ -18,9 +18,9 @@ class TariffPropertiesTest {
               "tariff.base-prices.SAME_DAY=11.95",
               "tariff.weight-bands[0].up-to-grams=25000",
               "tariff.weight-bands[0].surcharge=1.00",
-              "tariff.urban-area.from=1000",
-              "tariff.urban-area.to=1099",
-              "tariff.urban-area.surcharge=1.00");
+              "tariff.urban-areas[0].from=1000",
+              "tariff.urban-areas[0].to=1099",
+              "tariff.urban-areas[0].surcharge=1.00");
 
   @Configuration(proxyBeanMethods = false)
   @EnableConfigurationProperties(TariffProperties.class)
@@ -41,7 +41,7 @@ class TariffPropertiesTest {
         new String[] {
           "tariff.max-weight-grams=0", "tariff.base-prices.STANDARD=-1",
           "tariff.base-prices.STANDARD=0.001", "tariff.weight-bands[0].up-to-grams=20000",
-          "tariff.urban-area.from=1100", "tariff.urban-area.surcharge=99999999.99"
+          "tariff.urban-areas[0].from=1100", "tariff.urban-areas[0].surcharge=99999999.99"
         }) {
       context.withPropertyValues(property).run(result -> assertThat(result).hasFailed());
     }

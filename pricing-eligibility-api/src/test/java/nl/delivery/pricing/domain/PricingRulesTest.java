@@ -22,7 +22,9 @@ class PricingRulesTest {
           List.of(
               new TariffProperties.WeightBand(2000, BigDecimal.ZERO),
               new TariffProperties.WeightBand(25000, new BigDecimal("2.00"))),
-          new TariffProperties.UrbanArea(1000, 1099, new BigDecimal("1.50")));
+          List.of(
+              new TariffProperties.UrbanArea(1000, 1099, new BigDecimal("1.50")),
+              new TariffProperties.UrbanArea(2000, 2099, new BigDecimal("2.25"))));
 
   @Test
   void eligibilityRulesUseConfiguredLimitAndSameDayAreas() {
@@ -59,6 +61,13 @@ class PricingRulesTest {
             new UrbanAreaSurchargeRule(tariff)
                 .evaluate(input("5611EM", "5612AB", 500, DeliveryType.STANDARD)))
         .isEmpty();
+    assertThat(
+            new UrbanAreaSurchargeRule(tariff)
+                .evaluate(input("2001AB", "5612AB", 500, DeliveryType.STANDARD))
+                .orElseThrow()
+                .amount()
+                .amount())
+        .isEqualByComparingTo("2.25");
   }
 
   private static PricingInput input(

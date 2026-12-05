@@ -27,7 +27,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
@@ -49,7 +49,7 @@ class OrderControllerIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired DeliveryOrderRepository repository;
   @Autowired JdbcTemplate jdbc;
-  @MockBean PricingClient pricingClient;
+  @MockitoBean PricingClient pricingClient;
 
   @BeforeEach
   void clearOrders() {
@@ -212,6 +212,8 @@ class OrderControllerIntegrationTest {
             .andExpect(header().exists("Location"))
             .andExpect(jsonPath("$.status").value("CONFIRMED"))
             .andExpect(jsonPath("$.price.amount").value(4.95))
+            .andExpect(jsonPath("$.priceComponents[0].type").value("BASE_PRICE"))
+            .andExpect(jsonPath("$.priceComponents[0].amount").value(4.95))
             .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
             .andExpect(jsonPath("$.message").doesNotHaveJsonPath())
             .andReturn();
@@ -226,6 +228,7 @@ class OrderControllerIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(openApi().isValid(CONTRACT))
         .andExpect(jsonPath("$.orderId").value(orderId))
+        .andExpect(jsonPath("$.priceComponents[0].type").value("BASE_PRICE"))
         .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
         .andExpect(jsonPath("$.message").doesNotHaveJsonPath());
 
@@ -233,6 +236,8 @@ class OrderControllerIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(openApi().isValid(CONTRACT))
         .andExpect(jsonPath("$.status").value("CONFIRMED"))
+        .andExpect(jsonPath("$.priceComponents[0].type").value("BASE_PRICE"))
+        .andExpect(jsonPath("$.priceComponents[0].amount").value(4.95))
         .andExpect(jsonPath("$.rejectionCode").doesNotHaveJsonPath())
         .andExpect(jsonPath("$.message").doesNotHaveJsonPath());
     verify(pricingClient, times(1)).evaluate(any());

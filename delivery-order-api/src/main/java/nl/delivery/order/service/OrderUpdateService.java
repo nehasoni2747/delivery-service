@@ -37,6 +37,11 @@ public class OrderUpdateService {
             request.deliveryType(),
             evaluation.price().amount(),
             evaluation.price().currency(),
+            evaluation.priceComponents().stream()
+                .map(
+                    component ->
+                        new DeliveryOrder.PriceComponent(component.type(), component.amount()))
+                .toList(),
             clock.instant().truncatedTo(ChronoUnit.MICROS));
     repository.saveAndFlush(new DeliveryOrderEntity(order));
     int updated =

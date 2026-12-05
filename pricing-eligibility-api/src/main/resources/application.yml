@@ -17,10 +17,8 @@ tariff:
     - { up-to-grams: 5000, surcharge: 1.00 }
     - { up-to-grams: 10000, surcharge: 2.50 }
     - { up-to-grams: 20000, surcharge: 5.00 }
-  urban-area:
-    from: 1000
-    to: 1099
-    surcharge: 1.00
+  urban-areas:
+    - { from: 1000, to: 1099, surcharge: 1.00 }
 server:
   port: ${SERVER_PORT:8081}
   shutdown: graceful

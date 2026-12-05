@@ -107,14 +107,23 @@ class PostgresHttpIntegrationIT {
     assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class))
-        .isEqualTo(3);
+        .isEqualTo(4);
     var first = create("http-order", ORDER);
     assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
     var order = JSON.readTree(first.getBody());
     assertThat(order.path("price").path("amount").decimalValue()).isEqualByComparingTo("8.95");
+    assertThat(order.path("priceComponents")).hasSize(3);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM delivery_order_price_components WHERE order_id = ?",
+                Integer.class,
+                UUID.fromString(order.path("orderId").asText())))
+        .isEqualTo(3);
     var replay = create("http-order", ORDER);
     assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.OK);
     assertThat(JSON.readTree(replay.getBody()).path("orderId")).isEqualTo(order.path("orderId"));
+    assertThat(JSON.readTree(replay.getBody()).path("priceComponents"))
+        .isEqualTo(order.path("priceComponents"));
     assertThat(JSON.readTree(replay.getBody()).path("createdAt"))
         .isEqualTo(order.path("createdAt"));
     assertThat(create("http-order", ORDER.replace("2750", "2751")).getStatusCode())
@@ -128,6 +137,8 @@ class PostgresHttpIntegrationIT {
     assertThat(fetched.getStatusCode()).isEqualTo(HttpStatus.OK);
     assertThat(JSON.readTree(fetched.getBody()).path("price").path("amount").decimalValue())
         .isEqualByComparingTo("8.95");
+    assertThat(JSON.readTree(fetched.getBody()).path("priceComponents"))
+        .isEqualTo(order.path("priceComponents"));
     assertThat(repository.count()).isEqualTo(2);
   }
 

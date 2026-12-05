@@ -1,11 +1,19 @@
 package nl.delivery.order.persistence;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import nl.delivery.order.domain.DeliveryOrder;
 import nl.delivery.order.domain.DeliveryType;
@@ -48,6 +56,13 @@ public class DeliveryOrderEntity {
   @Column(name = "price_currency", nullable = false, length = 3)
   private String priceCurrency;
 
+  @ElementCollection(fetch = FetchType.EAGER)
+  @CollectionTable(
+      name = "delivery_order_price_components",
+      joinColumns = @JoinColumn(name = "order_id"))
+  @OrderColumn(name = "component_order")
+  private List<PriceComponentValue> priceComponents = new ArrayList<>();
+
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
@@ -66,6 +81,8 @@ public class DeliveryOrderEntity {
     this.deliveryType = order.deliveryType().name();
     this.priceAmount = order.priceAmount();
     this.priceCurrency = order.priceCurrency();
+    this.priceComponents =
+        new ArrayList<>(order.priceComponents().stream().map(PriceComponentValue::new).toList());
     this.createdAt = order.createdAt();
   }
 
@@ -79,6 +96,27 @@ public class DeliveryOrderEntity {
         DeliveryType.valueOf(deliveryType),
         priceAmount,
         priceCurrency,
+        priceComponents.stream().map(PriceComponentValue::toDomain).toList(),
         createdAt);
+  }
+
+  @Embeddable
+  public static class PriceComponentValue {
+    @Column(name = "component_type", nullable = false, length = 64)
+    private String type;
+
+    @Column(name = "amount", nullable = false, precision = 10, scale = 2)
+    private BigDecimal amount;
+
+    protected PriceComponentValue() {}
+
+    private PriceComponentValue(DeliveryOrder.PriceComponent component) {
+      this.type = component.type();
+      this.amount = component.amount();
+    }
+
+    private DeliveryOrder.PriceComponent toDomain() {
+      return new DeliveryOrder.PriceComponent(type, amount);
+    }
   }
 }

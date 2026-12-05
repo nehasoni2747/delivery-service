@@ -5,13 +5,14 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "baseUrl", "value": "http://localhost:8082" },
     { "key": "idempotencyKey", "value": "" },
     { "key": "orderId", "value": "" }
   ],
   "item": [
     {
       "name": "Create order",
+
       "event": [
         {
           "listen": "prerequest",

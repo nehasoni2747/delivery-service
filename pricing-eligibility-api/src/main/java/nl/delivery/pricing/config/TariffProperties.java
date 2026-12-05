@@ -19,7 +19,7 @@ public record TariffProperties(
     @Positive int maxWeightGrams,
     @NotEmpty Map<DeliveryType, BigDecimal> basePrices,
     @NotEmpty List<@Valid WeightBand> weightBands,
-    @NotNull @Valid UrbanArea urbanArea) {
+    @NotEmpty List<@Valid UrbanArea> urbanAreas) {
 
   public record WeightBand(@Positive int upToGrams, @NotNull BigDecimal surcharge) {}
 
@@ -27,16 +27,14 @@ public record TariffProperties(
 
   @AssertTrue(
       message =
-          "tariffs must have valid amounts, ordered weight bands covering the limit, and a valid urban range")
+          "tariffs must have valid amounts, ordered weight bands covering the limit, and valid urban ranges")
   public boolean isValidTariff() {
     if (maxWeightGrams <= 0
         || basePrices == null
         || weightBands == null
         || weightBands.isEmpty()
-        || urbanArea == null
-        || urbanArea.from() < 1000
-        || urbanArea.to() > 9999
-        || urbanArea.from() > urbanArea.to()) return false;
+        || urbanAreas == null
+        || urbanAreas.isEmpty()) return false;
     try {
       BigDecimal maxBase = BigDecimal.ZERO;
       for (DeliveryType type : DeliveryType.values()) {
@@ -50,9 +48,16 @@ public record TariffProperties(
         previous = band.upToGrams();
         maxSurcharge = maxSurcharge.max(new Money(band.surcharge()).amount());
       }
-      var urban = new Money(urbanArea.surcharge()).amount();
+      BigDecimal maxUrban = BigDecimal.ZERO;
+      for (UrbanArea urbanArea : urbanAreas) {
+        if (urbanArea == null
+            || urbanArea.from() < 1000
+            || urbanArea.to() > 9999
+            || urbanArea.from() > urbanArea.to()) return false;
+        maxUrban = maxUrban.max(new Money(urbanArea.surcharge()).amount());
+      }
       return previous >= maxWeightGrams
-          && maxBase.add(maxSurcharge).add(urban).compareTo(new BigDecimal("99999999.99")) <= 0;
+          && maxBase.add(maxSurcharge).add(maxUrban).compareTo(new BigDecimal("99999999.99")) <= 0;
     } catch (NullPointerException | IllegalArgumentException | ArithmeticException exception) {
       return false;
     }

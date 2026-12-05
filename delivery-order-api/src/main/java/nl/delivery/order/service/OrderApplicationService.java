@@ -133,6 +133,10 @@ public class OrderApplicationService {
         order.customerReference(),
         "CONFIRMED",
         new OrderResponse.Price(order.priceAmount(), order.priceCurrency()),
+        order.priceComponents().stream()
+            .map(
+                component -> new OrderResponse.PriceComponent(component.type(), component.amount()))
+            .toList(),
         null,
         null,
         order.createdAt().atZone(AMSTERDAM).toOffsetDateTime());

@@ -95,10 +95,18 @@ public class OrderController implements ApiApi {
         new nl.delivery.order.generated.model.Price(
             order.price().amount(), order.price().currency());
     return new nl.delivery.order.generated.model.OrderResponse(
-        order.orderId(),
-        order.customerReference(),
-        nl.delivery.order.generated.model.OrderResponse.StatusEnum.CONFIRMED,
-        price,
-        order.createdAt());
+            order.orderId(),
+            order.customerReference(),
+            nl.delivery.order.generated.model.OrderResponse.StatusEnum.CONFIRMED,
+            price,
+            order.createdAt())
+        .priceComponents(
+            order.priceComponents().stream()
+                .map(
+                    component ->
+                        new nl.delivery.order.generated.model.PriceComponent()
+                            .type(component.type())
+                            .amount(component.amount()))
+                .toList());
   }
 }
