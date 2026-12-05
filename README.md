@@ -1,102 +1,105 @@
 # Delivery Order and Pricing APIs
 
-Two Spring Boot services:
-- **delivery-order-api** (port `8080`) — creates/replays delivery orders, persists data in PostgreSQL.
-- **pricing-eligibility-api** (port `8081`) — checks eligibility and calculates price.
+This repository contains two Spring Boot services for processing delivery orders:
 
-## 1) Run locally (both services + Swagger)
+- **delivery-order-api** (port `8080`) accepts and stores delivery orders, including their pricing breakdown.
+- **pricing-eligibility-api** (port `8081`) validates delivery requests, determines eligibility, and calculates prices.
 
-From repository root:
+The order service calls the pricing service when creating an order. The pricing service is stateless; PostgreSQL is used by the order service only.
+
+For service-specific setup, rules, tests, and architecture, see the [pricing README](pricing-eligibility-api/README.md) and [order README](delivery-order-api/README.md).
+
+## Run locally
+
+From the repository root, start both services and PostgreSQL with Docker Compose:
 
 ```bash
 export POSTGRES_PASSWORD='your-local-password'
 docker compose up --build
 ```
 
-Services:
+The services are available at `http://localhost:8080` and `http://localhost:8081`. To stop them, run `docker compose down`. The database data is stored in the `postgres-data` volume and remains after stopping the containers.
 
-| Service | Port | Swagger UI | Health |
-|---|---:|---|---|
-| delivery-order-api | 8080 | http://localhost:8080/swagger-ui.html | http://localhost:8080/actuator/health |
-| pricing-eligibility-api | 8081 | http://localhost:8081/swagger-ui.html | http://localhost:8081/actuator/health |
-| PostgreSQL | 5432 | n/a | n/a |
-
-If you want to run apps from Maven instead of Compose:
+To run the applications from Maven instead, start PostgreSQL and the pricing service first:
 
 ```bash
+export POSTGRES_PASSWORD='your-local-password'
 docker compose up -d postgres
 mvn -f pricing-eligibility-api/pom.xml spring-boot:run
-SPRING_DATASOURCE_PASSWORD="$POSTGRES_PASSWORD" mvn -f delivery-order-api/pom.xml spring-boot:run
 ```
 
-## 2) Local database connection
+In another terminal, start the order service:
 
-`delivery-order-api` local defaults:
+```bash
+export POSTGRES_PASSWORD='your-local-password'
+SPRING_DATASOURCE_PASSWORD="$POSTGRES_PASSWORD" \
+  PRICING_BASE_URL=http://localhost:8081 \
+  mvn -f delivery-order-api/pom.xml spring-boot:run
+```
 
-| Property | Value |
+## Local database connection
+
+The database is PostgreSQL 16, started by Docker Compose. The order service connects with these local settings:
+
+| Setting | Value |
 |---|---|
-| Host | `localhost` |
+| Host | `localhost` (from your machine); `postgres` (from another Compose service) |
 | Port | `5432` |
 | Database | `delivery` |
 | Username | `delivery` |
-| Password | `POSTGRES_PASSWORD` env value |
+| Password | `POSTGRES_PASSWORD` environment variable |
 | JDBC URL | `jdbc:postgresql://localhost:5432/delivery` |
 
-The pricing service is stateless and does not use a database.
+The pricing service does not connect to a database.
 
-## 3) Application properties for production
+## OpenAPI and Swagger
 
-Local defaults stay in `application.yml`.
-Production overrides are in:
-- `delivery-order-api/src/main/resources/application-prod.yml`
-- `pricing-eligibility-api/src/main/resources/application-prod.yml`
+The pricing service contract is maintained in [`docs/openapi/pricing-eligibility-api.yaml`](docs/openapi/pricing-eligibility-api.yaml). Maven uses this OpenAPI 3.0 specification to generate the Spring API interface and models. The controller implements that interface, and the API tests validate responses against the contract.
 
-Use environment variables for secrets and endpoints, then run with:
+For the running pricing service:
 
-```bash
-SPRING_PROFILES_ACTIVE=prod
-```
+- Swagger UI: <http://localhost:8081/swagger-ui.html>
+- OpenAPI JSON: <http://localhost:8081/v3/api-docs>
+- Source YAML: [`docs/openapi/pricing-eligibility-api.yaml`](docs/openapi/pricing-eligibility-api.yaml)
 
-This keeps local settings simple and makes production changes isolated to profile/env configuration.
+For the order service, Swagger UI is at <http://localhost:8080/swagger-ui.html>.
 
-## 4) Urban postcode rule is now configurable
+The pricing endpoint is `POST /api/v1/pricing/evaluations`. A valid request includes a UUID `requestId`, Dutch origin and destination postal codes, a positive integer `weightInGrams`, and a `deliveryType` of `STANDARD`, `NEXT_DAY`, or `SAME_DAY`. An eligible evaluation returns an itemized price in EUR. Business ineligibility is returned as HTTP `200` with `eligible: false` and a `rejectionCode`; invalid requests return HTTP `400` problem details.
 
-Urban surcharge uses a list under `tariff.urban-areas` (not a single hardcoded range):
+## Tests and coverage
 
-```yaml
-tariff:
-  urban-areas:
-    - { from: 1000, to: 1099, surcharge: 1.00 }
-```
-
-To add/remove urban rules, edit this list only (no controller change).
-Pricing applies the urban surcharge once per route when origin or destination matches any configured area.
-
-## 5) Rules integration (how services work together)
-
-1. `delivery-order-api` validates request + idempotency key.
-2. It calls `pricing-eligibility-api` (`POST /api/v1/pricing/evaluations`).
-3. Pricing applies rules:
-   - NL country only
-   - Dutch postcode format
-   - max weight / weight bands
-   - same-day requires same 4-digit area
-   - configurable urban-area surcharge
-4. Eligible result => order and its immutable price-component breakdown are persisted; the breakdown is returned on create, idempotent replay, and order retrieval. Rejections/failures use documented API responses.
-
-## 6) Code coverage (JaCoCo)
-
-Run:
+Run the pricing service tests and its JaCoCo coverage check:
 
 ```bash
 mvn -f pricing-eligibility-api/pom.xml clean verify
-mvn -f delivery-order-api/pom.xml clean verify
 ```
 
-Reports:
-- `pricing-eligibility-api/target/site/jacoco/index.html`
-- `delivery-order-api/target/site/jacoco/index.html`
+Run both services' test suites:
 
-Coverage gates in build:
-- pricing-eligibility-api: **90% line coverage minimum**
-- delivery-order-api: **85% line coverage minimum**
+```bash
+mvn -f pricing-eligibility-api/pom.xml test
+mvn -f delivery-order-api/pom.xml test
+```
+
+Pricing tests cover API/OpenAPI contract behavior, request validation, correlation IDs, tariff configuration, price calculation, weight-band boundaries, maximum weight, same-day route eligibility, postal-code normalization, and urban-area surcharge boundaries and application. The pricing build enforces at least **90% line coverage**; the order service build enforces at least **85%**. JaCoCo reports are generated under each module's `target/site/jacoco/` directory after `verify`.
+
+The Postman collection for positive and negative pricing scenarios is [`pricing-eligibility-api/postman/pricing-eligibility-api.postman_collection.json`](pricing-eligibility-api/postman/pricing-eligibility-api.postman_collection.json). Set its `baseUrl` variable if the service is not running on the default port.
+
+## Pricing rules
+
+Pricing rules are small Spring-managed components with separate responsibilities:
+
+- `EligibilityRule` implementations reject an evaluation (for example, `WeightLimitRule` or `SameDayRouteRule`). Eligibility rules run in `@Order` sequence and stop at the first rejection.
+- `PriceComponentRule` implementations optionally return a named `Money` component (for example, `BasePriceRule`, `WeightSurchargeRule`, or `UrbanAreaSurchargeRule`). The service collects and sums these components into the response.
+- Tariff values such as maximum weight, base prices, weight bands, and urban areas are configured under `tariff` in `pricing-eligibility-api/src/main/resources/application.yml`. Urban surcharge is applied once per route, even when both postal codes match a configured area.
+
+To add an eligibility rule, implement `EligibilityRule`, return `Optional.empty()` when the input passes, and return a `Rejection` with a stable code and message otherwise. Register it as a Spring `@Component` and assign an `@Order` so its position relative to other eligibility checks is explicit. To add a price component, implement `PriceComponentRule`, return an optional typed component using `Money`, and register/order it as a component. If its type changes the public response, update the OpenAPI `PriceComponent` schema as well. Add unit or policy tests for pass/fail behavior, ordering where relevant, and boundary cases.
+
+## Architectural decisions
+
+- **Separate responsibilities:** order persistence and pricing eligibility/calculation are distinct services. The order service owns order data; the pricing service can evaluate requests without database state.
+- **Contract-first API:** the OpenAPI YAML is the pricing API source of truth; generated types reduce drift between the documented contract and controller signatures.
+- **Composable policy rules:** eligibility checks and price components are independent Spring components, making rules testable and extensible without putting pricing logic in the controller.
+- **Configuration-driven tariffs:** tariff changes do not require changes to rule code. Startup validation checks that tariff values and bands are internally consistent.
+- **Exact monetary arithmetic:** prices use `BigDecimal` through the `Money` value object rather than floating-point arithmetic.
+- **Explicit API outcomes:** business rejections are valid evaluation results; malformed or invalid input is represented separately with HTTP `400` problem details.

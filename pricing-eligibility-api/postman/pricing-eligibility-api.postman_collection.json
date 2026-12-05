@@ -1,120 +1,434 @@
 {
   "info": {
     "name": "Pricing and Eligibility API",
-    "description": "Examples use synthetic data and a new request ID on each call. Business rejections return HTTP 200.",
+    "description": "Positive pricing cases, business rejections, and invalid-request scenarios for the pricing API. Business eligibility rejections return HTTP 200; malformed or invalid requests return HTTP 400. Expected prices reflect the default application.yml tariff.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:8081" }
   ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.variables.set('requestId', pm.variables.replaceIn('{{$guid}}'));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const expectations = {",
+          "  'Standard delivery - base price': { status: 200, eligible: true, price: 4.95 },",
+          "  'Next-day delivery - urban surcharge': { status: 200, eligible: true, price: 8.95 },",
+          "  'Same-day delivery - same postal area': { status: 200, eligible: true, price: 12.95 },",
+          "  'Weight boundary - 2000 g': { status: 200, eligible: true, price: 4.95 },",
+          "  'Weight boundary - 2001 g': { status: 200, eligible: true, price: 5.95 },",
+          "  'Weight boundary - 5000 g': { status: 200, eligible: true, price: 5.95 },",
+          "  'Weight boundary - 5001 g': { status: 200, eligible: true, price: 7.45 },",
+          "  'Weight boundary - 10000 g': { status: 200, eligible: true, price: 7.45 },",
+          "  'Weight boundary - 10001 g': { status: 200, eligible: true, price: 9.95 },",
+          "  'Weight boundary - 20000 g (maximum)': { status: 200, eligible: true, price: 9.95 },",
+          "  'Urban surcharge - destination only': { status: 200, eligible: true, price: 5.95 },",
+          "  'Urban surcharge - both ends charged once': { status: 200, eligible: true, price: 5.95 },",
+          "  'Business rejection - weight exceeds limit': { status: 200, eligible: false, rejectionCode: 'WEIGHT_LIMIT_EXCEEDED' },",
+          "  'Business rejection - same-day route unavailable': { status: 200, eligible: false, rejectionCode: 'SAME_DAY_ROUTE_UNAVAILABLE' },",
+          "  'Invalid origin postal code': { status: 400, title: 'Request validation failed' },",
+          "  'Invalid destination postal code': { status: 400, title: 'Request validation failed' },",
+          "  'Postal code starts with zero': { status: 400, title: 'Request validation failed' },",
+          "  'Postal code exceeds maximum length': { status: 400, title: 'Request validation failed' },",
+          "  'Weight is zero': { status: 400, title: 'Request validation failed' },",
+          "  'Weight is negative': { status: 400, title: 'Request validation failed' },",
+          "  'Weight is fractional': { status: 400, title: 'Invalid request' },",
+          "  'Unsupported delivery type': { status: 400, title: 'Invalid request' },",
+          "  'Numeric delivery type': { status: 400, title: 'Invalid request' },",
+          "  'Invalid request ID': { status: 400, title: 'Invalid request' },",
+          "  'Missing required field': { status: 400, title: 'Request validation failed' },",
+          "  'Missing request ID': { status: 400, title: 'Request validation failed' },",
+          "  'Missing origin postal code': { status: 400, title: 'Request validation failed' },",
+          "  'Missing destination postal code': { status: 400, title: 'Request validation failed' },",
+          "  'Missing delivery type': { status: 400, title: 'Request validation failed' },",
+          "  'Blank postal code': { status: 400, title: 'Request validation failed' },",
+          "  'Null required field': { status: 400, title: 'Request validation failed' },",
+          "  'Null delivery type': { status: 400, title: 'Request validation failed' },",
+          "  'Non-numeric weight': { status: 400, title: 'Invalid request' },",
+          "  'Malformed JSON': { status: 400, title: 'Invalid request' },",
+          "  'Empty request body': { status: 400, title: 'Invalid request' },",
+          "  'Health': { status: 200, health: true }",
+          "};",
+          "const expected = expectations[pm.info.requestName];",
+          "pm.test('Scenario has an expectation', function () {",
+          "  pm.expect(expected, 'Missing expectation for ' + pm.info.requestName).to.exist;",
+          "});",
+          "pm.test('Returns expected HTTP status', function () {",
+          "  pm.response.to.have.status(expected.status);",
+          "});",
+          "if (expected.health) {",
+          "  pm.test('Health endpoint reports UP', function () {",
+          "    pm.expect(pm.response.json().status).to.eql('UP');",
+          "  });",
+          "} else if (expected.status === 200) {",
+          "  const result = pm.response.json();",
+          "  pm.test('Returns expected eligibility result', function () {",
+          "    pm.expect(result.eligible).to.eql(expected.eligible);",
+          "  });",
+          "  if (expected.eligible) {",
+          "    pm.test('Returns expected price and currency', function () {",
+          "      pm.expect(result.price.amount).to.eql(expected.price);",
+          "      pm.expect(result.price.currency).to.eql('EUR');",
+          "      pm.expect(result.priceComponents).to.be.an('array').that.is.not.empty;",
+          "    });",
+          "  } else {",
+          "    pm.test('Returns expected business rejection without a price', function () {",
+          "      pm.expect(result.rejectionCode).to.eql(expected.rejectionCode);",
+          "      pm.expect(result).not.to.have.property('price');",
+          "    });",
+          "  }",
+          "} else {",
+          "  pm.test('Returns problem details', function () {",
+          "    const problem = pm.response.json();",
+          "    pm.expect(problem.title).to.eql(expected.title);",
+          "    pm.expect(problem.status).to.eql(400);",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
   "item": [
     {
-      "name": "Eligible next-day evaluation",
-      "event": [
+      "name": "Positive - eligible evaluations",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Returns the expected price', function () {",
-              "    pm.response.to.have.status(200);",
-              "    pm.expect(pm.response.json().eligible).to.eql(true);",
-              "    pm.expect(pm.response.json().price.amount).to.eql(8.95);",
-              "    pm.expect(pm.response.json().price.currency).to.eql('EUR');",
-              "});"
-            ]
+          "name": "Standard delivery - base price",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Next-day delivery - urban surcharge",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012 AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 2750,\n  \"deliveryType\": \"NEXT_DAY\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Same-day delivery - same postal area",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012 AB\",\n  \"destinationPostalCode\": \"1012cd\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"SAME_DAY\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight boundary - 2000 g",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 2000,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight boundary - 2001 g",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 2001,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight boundary - 5000 g",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 5000,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight boundary - 5001 g",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 5001,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight boundary - 10000 g",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 10000,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight boundary - 10001 g",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 10001,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight boundary - 20000 g (maximum)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 20000,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Urban surcharge - destination only",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"1000AA\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Urban surcharge - both ends charged once",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1000AA\",\n  \"destinationPostalCode\": \"1099ZZ\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
           }
         }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"requestId\": \"{{$guid}}\",\n  \"originPostalCode\": \"1012 AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 2750,\n  \"deliveryType\": \"NEXT_DAY\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/pricing/evaluations"
-      }
+      ]
     },
     {
-      "name": "Weight limit rejection",
-      "event": [
+      "name": "Negative - business rejections",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Returns the weight rejection', function () {",
-              "    pm.response.to.have.status(200);",
-              "    pm.expect(pm.response.json().eligible).to.eql(false);",
-              "    pm.expect(pm.response.json().rejectionCode).to.eql('WEIGHT_LIMIT_EXCEEDED');",
-              "});"
-            ]
+          "name": "Business rejection - weight exceeds limit",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1100AA\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 20001,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Business rejection - same-day route unavailable",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"SAME_DAY\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
           }
         }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"requestId\": \"{{$guid}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 20001,\n  \"deliveryType\": \"STANDARD\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/pricing/evaluations"
-      }
+      ]
     },
     {
-      "name": "Same-day route rejection",
-      "event": [
+      "name": "Negative - invalid requests",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Rejects different postal-code areas', function () {",
-              "    pm.response.to.have.status(200);",
-              "    pm.expect(pm.response.json().eligible).to.eql(false);",
-              "    pm.expect(pm.response.json().rejectionCode).to.eql('SAME_DAY_ROUTE_UNAVAILABLE');",
-              "});"
-            ]
+          "name": "Invalid origin postal code",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Invalid destination postal code",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611XX1\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Postal code starts with zero",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"0123AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Postal code exceeds maximum length",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012 ABCDEFG\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight is zero",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 0,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight is negative",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": -1,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Weight is fractional",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 2000.9,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Unsupported delivery type",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"EXPRESS\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Numeric delivery type",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": 0\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Invalid request ID",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"not-a-uuid\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Missing required field",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Missing request ID",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Missing origin postal code",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Missing destination postal code",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Missing delivery type",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Blank postal code",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Null required field",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": null,\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Null delivery type",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": null\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Non-numeric weight",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": \"heavy\",\n  \"deliveryType\": \"STANDARD\"\n}" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Malformed JSON",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"requestId\": " },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
+          }
+        },
+        {
+          "name": "Empty request body",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "" },
+            "url": "{{baseUrl}}/api/v1/pricing/evaluations"
           }
         }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"requestId\": \"{{$guid}}\",\n  \"originPostalCode\": \"1012AB\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"SAME_DAY\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/pricing/evaluations"
-      }
-    },
-    {
-      "name": "Invalid postal code",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Returns validation problem details', function () {",
-              "    pm.response.to.have.status(400);",
-              "    pm.expect(pm.response.json().title).to.eql('Request validation failed');",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"requestId\": \"{{$guid}}\",\n  \"originPostalCode\": \"invalid\",\n  \"destinationPostalCode\": \"5611EM\",\n  \"weightInGrams\": 500,\n  \"deliveryType\": \"STANDARD\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/pricing/evaluations"
-      }
+      ]
     },
     {
       "name": "Health",
