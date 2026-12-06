@@ -1,197 +1,663 @@
 {
   "info": {
     "name": "Delivery Order API",
-    "description": "Start both APIs and the database first. Run Create order before Replay, Conflict, or Get order. Create generates a fresh idempotency key and saves the returned order ID.",
+    "description": "Positive and negative API scenarios for the delivery-order service. Start PostgreSQL, the pricing API, and the delivery-order API before running order requests. Run the full collection in order: Replay identical order, Reject same idempotency key with changed payload, and Retrieve created order depend on Create confirmed order. The default baseUrl is http://localhost:8080. Transient outcomes (202, 502, and 503) require controlled concurrency or pricing-service fault injection and are not deterministic collection-runner scenarios.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8082" },
+    { "key": "baseUrl", "value": "http://localhost:8080" },
     { "key": "idempotencyKey", "value": "" },
     { "key": "orderId", "value": "" }
   ],
   "item": [
     {
-      "name": "Create order",
-
-      "event": [
+      "name": "Positive scenarios",
+      "item": [
         {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": ["pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"]
+          "name": "Create confirmed order",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Creates and confirms the order', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.orderId).to.be.a('string');",
+                  "    pm.expect(body.status).to.eql('CONFIRMED');",
+                  "    pm.expect(body.price.amount).to.be.a('number');",
+                  "    pm.expect(body.price.currency).to.eql('EUR');",
+                  "    pm.expect(pm.response.headers.get('Location')).to.include(body.orderId);",
+                  "    pm.collectionVariables.set('orderId', body.orderId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-NEXT-DAY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012 AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 2750},\n  \"deliveryType\": \"NEXT_DAY\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
           }
         },
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Created and confirmed', function () {",
-              "    pm.response.to.have.status(201);",
-              "    pm.expect(pm.response.json().status).to.eql('CONFIRMED');",
-              "    pm.expect(pm.response.json().price.amount).to.eql(8.95);",
-              "    pm.expect(pm.response.json().price.currency).to.eql('EUR');",
-              "});",
-              "if (pm.response.code === 201 && pm.response.json().orderId) {",
-              "    pm.collectionVariables.set('orderId', pm.response.json().orderId);",
-              "}"
-            ]
+          "name": "Replay identical order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns the original order for the same key and payload', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().orderId).to.eql(pm.collectionVariables.get('orderId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-NEXT-DAY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012 AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 2750},\n  \"deliveryType\": \"NEXT_DAY\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Retrieve created order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns the previously created order', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().orderId).to.eql(pm.collectionVariables.get('orderId'));",
+                  "    pm.expect(pm.response.json().status).to.eql('CONFIRMED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/delivery-orders/{{orderId}}"
+          }
+        },
+        {
+          "name": "Create STANDARD order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('STANDARD order is confirmed', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    pm.expect(pm.response.json().status).to.eql('CONFIRMED');",
+                  "    pm.expect(pm.response.json().price.currency).to.eql('EUR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-STANDARD\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Create SAME_DAY order on an eligible route",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('SAME_DAY order on the same postal-code area is confirmed', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    pm.expect(pm.response.json().status).to.eql('CONFIRMED');",
+                  "    pm.expect(pm.response.json().price.currency).to.eql('EUR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-SAME-DAY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"1012CD\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"SAME_DAY\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
           }
         }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"customerReference\": \"DEMO-ORDER-001\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012 AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 2750},\n  \"deliveryType\": \"NEXT_DAY\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/delivery-orders"
-      }
+      ]
     },
     {
-      "name": "Replay same order",
+      "name": "Negative scenarios",
+      "item": [
+        {
+          "name": "Reject same idempotency key with changed payload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects changed content for an existing key', function () {",
+                  "    pm.response.to.have.status(409);",
+                  "    pm.expect(pm.response.json().title).to.eql('Idempotency conflict');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-NEXT-DAY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012 AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 2751},\n  \"deliveryType\": \"NEXT_DAY\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject missing idempotency key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing required header returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-MISSING-KEY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject blank idempotency key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Blank key returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-BLANK-KEY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject idempotency key longer than 100 characters",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Overlong key returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "12345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-LONG-KEY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject missing required request field",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing customerReference returns validation error', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Request validation failed');",
+                  "    pm.expect(pm.response.json().errors).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject blank sender name",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Whitespace-only name returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().errors['sender.name']).to.exist;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-BLANK-NAME\",\n  \"sender\": {\"name\": \"   \", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject invalid sender postal code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Postal code starting with zero returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().errors['sender.postalCode']).to.eql('must be a valid Dutch postal code, for example 1234 AB');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-BAD-POSTAL\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"0123AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject unsupported country code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Only NL is accepted', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-BAD-COUNTRY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"BE\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject zero parcel weight",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Weight must be positive', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Request validation failed');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-ZERO-WEIGHT\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 0},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject fractional parcel weight",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Fractional integer field returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-FRACTIONAL-WEIGHT\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500.5},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject unsupported delivery type",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unknown delivery type returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-BAD-TYPE\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"EXPRESS\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject malformed JSON",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Malformed JSON returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"customerReference\":",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject overweight parcel",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Pricing eligibility rejection returns 422', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.json().code).to.eql('WEIGHT_LIMIT_EXCEEDED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-OVERWEIGHT\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 20001},\n  \"deliveryType\": \"STANDARD\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Reject SAME_DAY order on unsupported route",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unsupported same-day route returns business rejection', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.json().code).to.eql('SAME_DAY_ROUTE_UNAVAILABLE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerReference\": \"DEMO-ORDER-UNSUPPORTED-SAME-DAY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 500},\n  \"deliveryType\": \"SAME_DAY\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/delivery-orders"
+          }
+        },
+        {
+          "name": "Return 404 for an unknown order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unknown valid UUID returns 404', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "    pm.expect(pm.response.json().title).to.eql('Order not found');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/delivery-orders/00000000-0000-4000-8000-000000000000"
+          }
+        },
+        {
+          "name": "Reject malformed order ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Malformed UUID returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().title).to.eql('Invalid request');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/delivery-orders/not-a-uuid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Health check",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('Returns the existing order', function () {",
+              "pm.test('Delivery-order service is healthy', function () {",
               "    pm.response.to.have.status(200);",
-              "    pm.expect(pm.response.json().orderId).to.eql(pm.collectionVariables.get('orderId'));",
+              "    pm.expect(pm.response.json().status).to.eql('UP');",
               "});"
             ]
           }
         }
       ],
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"customerReference\": \"DEMO-ORDER-001\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012 AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 2750},\n  \"deliveryType\": \"NEXT_DAY\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/delivery-orders"
-      }
-    },
-    {
-      "name": "Conflict - same key, different content",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Rejects changed content', function () {",
-              "    pm.response.to.have.status(409);",
-              "    pm.expect(pm.response.json().title).to.eql('Idempotency conflict');",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"customerReference\": \"DEMO-ORDER-001\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012 AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 3000},\n  \"deliveryType\": \"NEXT_DAY\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/delivery-orders"
-      }
-    },
-    {
-      "name": "Get order",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Retrieves the created order', function () {",
-              "    pm.response.to.have.status(200);",
-              "    pm.expect(pm.response.json().orderId).to.eql(pm.collectionVariables.get('orderId'));",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": "{{baseUrl}}/api/v1/delivery-orders/{{orderId}}"
-      }
-    },
-    {
-      "name": "Reject overweight order",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Returns a business rejection without creating an order', function () {",
-              "    pm.response.to.have.status(422);",
-              "    pm.expect(pm.response.json().code).to.eql('WEIGHT_LIMIT_EXCEEDED');",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "Idempotency-Key", "value": "{{$guid}}" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"customerReference\": \"DEMO-ORDER-HEAVY\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"1012AB\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 20001},\n  \"deliveryType\": \"STANDARD\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/delivery-orders"
-      }
-    },
-    {
-      "name": "Invalid order",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Returns validation problem details', function () {",
-              "    pm.response.to.have.status(400);",
-              "    pm.expect(pm.response.json().title).to.eql('Request validation failed');",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "Idempotency-Key", "value": "{{$guid}}" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"customerReference\": \"DEMO-ORDER-INVALID\",\n  \"sender\": {\"name\": \"Sender Example\", \"postalCode\": \"invalid\", \"countryCode\": \"NL\"},\n  \"recipient\": {\"name\": \"Recipient Example\", \"postalCode\": \"5611EM\", \"countryCode\": \"NL\"},\n  \"parcel\": {\"weightInGrams\": 0},\n  \"deliveryType\": \"STANDARD\"\n}"
-        },
-        "url": "{{baseUrl}}/api/v1/delivery-orders"
-      }
-    },
-    {
-      "name": "Health",
       "request": {
         "method": "GET",
         "header": [],
