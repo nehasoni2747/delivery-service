@@ -62,7 +62,7 @@ mvn -f pricing-eligibility-api/pom.xml package
 mvn -f delivery-order-api/pom.xml verify -Ppostgres-integration
 ```
 
-Import [`postman/delivery-order-api.postman_collection.json`](postman/delivery-order-api.postman_collection.json) for positive and negative API scenarios. The collection covers confirmed orders and idempotent replay, the supported delivery types, request validation, pricing rejections, and order retrieval errors. Its default `baseUrl` is `http://localhost:8080`; start PostgreSQL and both APIs first, then run the collection in order because replay, conflict, and retrieval scenarios use the order created by the first request. The `202`, `502`, and `503` outcomes require controlled concurrency or pricing-service fault injection and are documented in the collection rather than run as deterministic requests.
+Import [`postman/delivery-order-api.postman_collection.json`](postman/delivery-order-api.postman_collection.json) for example requests. Set its `baseUrl` to `http://localhost:8080` for the default local setup, then run Create before the replay, conflict, and get requests.
 
 ## Rules and integration
 
